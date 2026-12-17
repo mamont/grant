@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grant-cli"
+version = "0.1.0"
+description = "Project memory and navigation for coding agents"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["markdown-it-py>=4,<5", "pydantic>=2.7,<3", "PyYAML>=6,<7"]
+
+[project.scripts]
+grant = "grant.project:main"
+
+[tool.setuptools.package-data]
+grant = ["project_gantt.html"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.12"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

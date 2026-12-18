@@ -163,14 +163,27 @@ grant issues review-queries --json
 grant issues all search
 ```
 
-Use only the additional fields for the current status.
+Choose the status that describes the issue today. Use `open` while the cause
+is unknown. Once evidence identifies the cause, switch to `diagnosed` and
+explain the mechanism in `diagnosis`. A planned fix leaves the issue diagnosed.
 
-| Status | Additional fields |
+```yaml
+status: diagnosed
+diagnosis: The query parser keeps hyphenated words together while the index splits them.
+```
+
+| Status | Required additional fields |
 | --- | --- |
 | `open` | None |
+| `diagnosed` | `diagnosis` explaining the cause supported by the linked evidence |
 | `mitigated` | `mitigation` explaining the workaround and its limits |
 | `accepted` | `rationale` explaining why the limitation is acceptable |
 | `resolved` | `resolution` describing the fix and `verification` listing at least one tracked test or documented check |
+
+You can keep the diagnosis when you mitigate, accept or resolve the issue.
+Use the other fields in the table only for their listed status. If evidence
+overturns the diagnosis, remove it when returning to `open`. Moving between
+`open` and `diagnosed` keeps the warning active without issuing a new one.
 
 Keep resolved records for future comparisons. Use `grant issues all` or
 `grant issues --all` to include them. Use `id:all` for a scope named `all`.

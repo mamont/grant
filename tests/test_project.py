@@ -2113,6 +2113,38 @@ def test_issue_roles_separate_discovery_from_warnings(repo: Path, capsys: pytest
     assert "Mitigated by  expand-terms" in out and "results.md#findings" in out
 
 
+def test_diagnosis_keeps_the_warning_without_reopening_the_issue(repo: Path, capsys: pytest.CaptureFixture[str]):
+    result = task(
+        "index-pages", "research", status="done", evidence={"findings": ["results.md"]}, conclusion="Matched."
+    )
+    epic(repo, "search", result, focus=True)
+    roles = {"index-pages": "limits"}
+    issue(repo, tasks=roles)
+    commit_tracker(repo)
+
+    diagnosis = "The query parser keeps hyphenated words together while the index splits them."
+    issue(repo, tasks=roles, status="diagnosed", diagnosis=diagnosis)
+    assert run(repo, "issue", "hyphenated-queries") == 0
+    assert f"Diagnosis  {diagnosis}" in capsys.readouterr().out
+    [record] = json_rows(json_view(repo, capsys, "brief")["issues"])
+    assert record["status"] == "diagnosed" and record["diagnosis"] == diagnosis
+    assert run(repo, "changes", "HEAD") == 0
+    assert "open → diagnosed" in capsys.readouterr().out
+    assert json_view(repo, capsys, "findings", "since", "HEAD")["issue_notices"] == []
+    commit_tracker(repo)
+
+    issue(repo, tasks=roles)
+    assert json_view(repo, capsys, "findings", "since", "HEAD")["issue_notices"] == []
+    issue(repo, tasks=roles, status="mitigated", diagnosis=diagnosis, mitigation="Search both spellings.")
+    [record] = json_rows(json_view(repo, capsys, "issues")["issues"])
+    assert record["diagnosis"] == diagnosis
+    commit_tracker(repo)
+
+    issue(repo, tasks=roles, status="diagnosed", diagnosis=diagnosis)
+    [notice] = json_rows(json_view(repo, capsys, "findings", "since", "HEAD")["issue_notices"])
+    assert notice["kind"] == "reopened" and notice["status"] == "diagnosed"
+
+
 def test_issue_without_tasks_and_invalid_scopes(repo: Path, capsys: pytest.CaptureFixture[str]):
     epic(repo, "search", questions=({"id": "coverage", "prompt": "Which spellings match?"},))
     issue(repo, affects=["coverage"], status="accepted", rationale="The index only supports exact titles.")
@@ -2211,6 +2243,9 @@ def test_issue_history_follows_layout_and_id(repo: Path, capsys: pytest.CaptureF
         ({"tasks": {"review": "related"}}, "tasks.review"),
         ({"evidence": []}, "evidence"),
         ({"evidence": ["results.md#absent"]}, "absent"),
+        ({"status": "diagnosed"}, "diagnosis"),
+        ({"status": "diagnosed", "diagnosis": " "}, "diagnosis"),
+        ({"diagnosis": "The parser keeps hyphens."}, "diagnosis"),
         ({"status": "mitigated"}, "mitigation"),
         ({"status": "accepted"}, "rationale"),
         ({"status": "resolved", "resolution": "Fixed."}, "verification"),

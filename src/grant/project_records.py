@@ -117,12 +117,13 @@ class Task(Record):
 class Issue(Record):
     title: str
     kind: Literal["implementation", "model", "evaluation", "data", "design"]
-    status: Literal["open", "mitigated", "accepted", "resolved"]
+    status: Literal["open", "diagnosed", "mitigated", "accepted", "resolved"]
     affects: Annotated[list[Identifier], Field(min_length=1)]
     tasks: dict[Identifier, Literal["limits", "observed_in", "mitigated_by"]] = Field(default_factory=dict)
     observation: str
     impact: str
     evidence: Links
+    diagnosis: str | None = None
     mitigation: str | None = None
     rationale: str | None = None
     resolution: str | None = None
@@ -135,6 +136,10 @@ class Issue(Record):
 
     def validation_errors(self) -> list[str]:
         errors: list[str] = []
+        if self.status == "diagnosed" and not self.diagnosis:
+            errors.append("diagnosis: required for diagnosed issues")
+        if self.status == "open" and self.diagnosis:
+            errors.append("diagnosis: use diagnosed once the cause is known")
         for name, status in (
             ("mitigation", "mitigated"),
             ("rationale", "accepted"),

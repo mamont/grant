@@ -13,7 +13,9 @@ def new_warnings(before: Snapshot, after: Snapshot, task: str) -> Iterator[dict[
         prior = before.issues.get(issue.id)
         if prior is None:
             reason = "added"
-        elif prior.status == "resolved" or (prior.status != "open" and issue.status == "open"):
+        elif prior.status == "resolved" or (
+            prior.status in ("mitigated", "accepted") and issue.status in ("open", "diagnosed")
+        ):
             reason = "reopened"
         elif prior.tasks.get(task) != "limits":
             reason = "linked"
@@ -43,6 +45,8 @@ def show(snapshot: Snapshot, scope: str, *, detail: bool, include_resolved: bool
         print(f"  Impact  {issue.impact}")
         for link in issue.evidence:
             print(f"  Evidence  {link}")
+        if issue.diagnosis:
+            print(f"  Diagnosis  {issue.diagnosis}")
         if issue.mitigation:
             print(f"  Mitigation  {issue.mitigation}")
         if issue.rationale:

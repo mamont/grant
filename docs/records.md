@@ -37,7 +37,7 @@ to find tasks that cite a file.
 
 ## Focus and dependencies
 
-Give epics, tasks, decisions and questions distinct lower-case IDs separated
+Give epics, tasks, decisions, questions and issues distinct lower-case IDs separated
 with hyphens. Keep each ID stable across edits so comparisons can match it.
 
 An epic can be `planned`, `active`, `paused` or `completed`. Set `focus: true`
@@ -100,3 +100,88 @@ The last two require an explicit hypothesis. Decisions can be proposed,
 accepted, deferred or rejected. Use `grant health` for review reminders.
 Comparisons inspect the records themselves. An edit within a linked report
 alone does not change the recorded conclusion.
+
+## Known issues
+
+Suppose a search index finds every exact title in a test. Later, someone
+searches for “sign-in” and misses the guide titled “Sign in”. The original
+test still describes exact matches. A reader deciding whether to reuse the
+index needs the new evidence too.
+
+Record a demonstrated problem in a method, dataset or feature people still
+use. Keep unanswered questions in `unknowns` and the reasons for rejecting
+an alternative in a decision. Plan a fix as a task when appropriate.
+An issue alone never changes a task's readiness, completion or conclusion.
+If a problem invalidates an evaluation, reopen the task as well.
+
+Use one `.yaml` or `.yml` file directly under the `issues/` subdirectory of
+the configured records directory. The default path for this example is
+`docs/project/issues/hyphenated-queries.yaml`. It assumes an epic named
+`search`, three tasks and a tracked report with an “Examples” heading.
+
+```yaml
+id: hyphenated-queries
+title: Search misses titles when the query contains a hyphen
+kind: design
+status: mitigated
+affects: [search]
+tasks:
+  index-pages: limits
+  review-queries: observed_in
+  expand-terms: mitigated_by
+observation: Searching for "sign-in" misses the guide titled "Sign in".
+impact: Readers can miss the right guide when punctuation differs.
+evidence: [docs/search-report.md#examples]
+mitigation: Try both spellings when a query contains a hyphen.
+```
+
+Stage the issue and any new evidence before running `grant check`. The
+ID must be unique across all records. Use `implementation`, `design`,
+`data`, `model` or `evaluation` for `kind`. Include at least one epic or
+question ID in `affects` and at least one tracked path in `evidence`.
+Evidence and verification paths can include Markdown headings.
+
+Task links are optional. Assign each linked task one role.
+
+| Role | Effect |
+| --- | --- |
+| `limits` | Warn readers on the task and its finding. |
+| `observed_in` | Identify the study that demonstrated the problem. Its individual finding shows a neutral `Documents` link. |
+| `mitigated_by` | Identify work that provides a workaround. |
+
+`grant issues` finds all three roles. Filter by task, question or epic.
+Questions include the tasks they cite, even across epics. Epics include
+their tasks and questions. Only `limits` links carry a warning from a task
+to those views. Direct links in `affects` warn on the specified scope
+without attaching the problem to every finding in it.
+
+```sh
+grant issues search
+grant issue hyphenated-queries
+grant findings index-pages
+grant issues review-queries --json
+grant issues all search
+```
+
+Use only the additional fields for the current status.
+
+| Status | Additional fields |
+| --- | --- |
+| `open` | None |
+| `mitigated` | `mitigation` explaining the workaround and its limits |
+| `accepted` | `rationale` explaining why the limitation is acceptable |
+| `resolved` | `resolution` describing the fix and `verification` listing at least one tracked test or documented check |
+
+Keep resolved records for future comparisons. Use `grant issues all` or
+`grant issues --all` to include them. Use `id:all` for a scope named `all`.
+`grant issue ID` shows any status. Grant checks the verification links.
+A reviewer checks that the evidence demonstrates the fix.
+
+`grant brief` lists unresolved issues affecting the focus. `grant changes REV`
+compares records by ID, so a rename alone has no effect. If a new,
+reopened or newly linked issue limits an otherwise unchanged finding,
+`grant findings since REV` reports the warning separately from changes
+to results. For scripts, `--json` puts these warnings in `issue_notices`.
+Each finding and question lists applicable warning IDs in `issues`, while
+the issue commands return full records with task roles. All of these
+queries work offline.

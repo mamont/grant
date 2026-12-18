@@ -3,7 +3,7 @@
 from collections import deque
 from dataclasses import dataclass, field
 
-from grant import project_findings, project_json
+from grant import project_findings, project_issues, project_json
 from grant.project_records import Epic, Question, Snapshot, Task
 
 
@@ -27,6 +27,7 @@ class View:
             "findings": [
                 {"relation": relation, **project_findings.record(snapshot, task)} for relation, task in self.findings
             ],
+            "issues": [i.id for i in snapshot.linked_issues(self.question.id)],
             "decisions": snapshot.linked_decisions(self.question.id),
             "experiments": self.experiments,
             "unavailable": self.unavailable,
@@ -97,6 +98,7 @@ def show(snapshot: Snapshot, scope: str, *, as_json: bool) -> None:
         print(f"\n  {question.id}  {question.prompt}")
         if snapshot.linked_decisions(question.id):
             print(f"    Choices  grant decisions {question.id}")
+        project_issues.warnings(snapshot.linked_issues(question.id))
         if question.hypothesis:
             print(f"    Hypothesis  {question.hypothesis}")
         for relation, task in view.findings:

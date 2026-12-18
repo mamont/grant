@@ -67,7 +67,9 @@ tasks:
 Stage the files with `git add docs/research/roadmap.md docs/project/search.yaml`.
 Run `grant check` and `grant brief`. Change the record alongside the work.
 Read the [record guide](docs/records.md) for handoffs, evidence, decisions
-and PR scope.
+and PR scope. If someone discovers a limitation, add a [known issue](docs/records.md#known-issues)
+under `docs/project/issues/`. Grant can warn readers about an affected
+result even when nobody has scheduled a fix.
 
 An optional `grant.toml` in the repository root can override any of these defaults.
 Use paths relative to that root and commit the configuration with the records.
@@ -87,6 +89,9 @@ specs = "docs/specs"
 | `grant ready all --include-github` | Review available work and possible PR overlap |
 | `grant show TASK` | Inspect acceptance criteria and evidence |
 | `grant status PATH` | Find tasks citing a file |
+| `grant issues`, `grant issues all` | List known issues in Git, optionally including resolved ones |
+| `grant issues search` | Filter by epic, question or task ID |
+| `grant issue ID` | Read the observation, impact, linked tasks and evidence |
 | `grant deps TASK` | Trace dependencies and external actions |
 | `grant question`, `grant decisions`, `grant evidence` | Explore research questions, choices and evidence quality |
 | `grant findings diff LEFT RIGHT` | Compare two current task conclusions |

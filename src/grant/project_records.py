@@ -1,6 +1,6 @@
 """Typed tracker records shared by the project views."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Annotated, ClassVar, Literal, get_args, override
 from urllib.parse import unquote, urlsplit
@@ -76,7 +76,7 @@ class Task(Record):
     def blockers(self, tasks: dict[str, "Task"]) -> list[str]:
         return [key for key in self.depends_on if key in tasks and tasks[key].status != "done"]
 
-    def issues(self) -> list[str]:
+    def validation_errors(self) -> list[str]:
         errors: list[str] = []
         if len(self.depends_on) != len(set(self.depends_on)):
             errors.append("depends_on: repeated prerequisite")
@@ -111,6 +111,40 @@ class Task(Record):
             errors.append("evidence: provide tests or documented verification")
         if self.lane == "evaluation" and not self.conclusion:
             errors.append("conclusion: summarize the evaluation result")
+        return errors
+
+
+class Issue(Record):
+    title: str
+    kind: Literal["implementation", "model", "evaluation", "data", "design"]
+    status: Literal["open", "mitigated", "accepted", "resolved"]
+    affects: Annotated[list[Identifier], Field(min_length=1)]
+    tasks: dict[Identifier, Literal["limits", "observed_in", "mitigated_by"]] = Field(default_factory=dict)
+    observation: str
+    impact: str
+    evidence: Links
+    mitigation: str | None = None
+    rationale: str | None = None
+    resolution: str | None = None
+    verification: Links | None = None
+
+    def matches(self, keys: set[str], *, all_roles: bool) -> bool:
+        return not keys.isdisjoint(self.affects) or any(
+            key in keys and (all_roles or role == "limits") for key, role in self.tasks.items()
+        )
+
+    def validation_errors(self) -> list[str]:
+        errors: list[str] = []
+        for name, status in (
+            ("mitigation", "mitigated"),
+            ("rationale", "accepted"),
+            ("resolution", "resolved"),
+            ("verification", "resolved"),
+        ):
+            if self.status == status and not getattr(self, name):
+                errors.append(f"{name}: required for {status} issues")
+            elif self.status != status and getattr(self, name):
+                errors.append(f"{name}: only applies to {status} issues")
         return errors
 
 
@@ -158,6 +192,7 @@ class Epic(Record):
 @dataclass
 class Snapshot:
     epics: list[Epic]
+    issues: dict[str, Issue] = field(default_factory=dict)
 
     @cached_property
     def tasks(self) -> dict[str, Task]:
@@ -173,6 +208,28 @@ class Snapshot:
 
     def linked_decisions(self, key: str) -> list[str]:
         return [d.id for _, d in self.decisions.values() if key in d.tasks or key in d.questions]
+
+    @cached_property
+    def issue_scopes(self) -> dict[str, set[str]]:
+        """Roll links up to questions and epics without tagging unrelated findings."""
+        scopes = {key: {key} for key in self.tasks}
+        for epic in self.epics:
+            keys = {epic.id, *(t.id for t in epic.tasks)}
+            for question in epic.questions:
+                scopes[question.id] = {question.id, *question.tasks}
+                keys.update(scopes[question.id])
+            scopes[epic.id] = keys
+        return scopes
+
+    def linked_issues(self, scope: str = "", *, include_resolved: bool = False, all_roles: bool = False) -> list[Issue]:
+        if scope and scope not in self.issue_scopes:
+            raise ValueError(f"unknown epic, question or task {scope!r}")
+        return [
+            issue
+            for issue in self.issues.values()
+            if (include_resolved or issue.status != "resolved")
+            and (not scope or issue.matches(self.issue_scopes[scope], all_roles=all_roles))
+        ]
 
     @property
     def focus(self) -> Epic | None:

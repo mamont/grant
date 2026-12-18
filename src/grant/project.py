@@ -21,12 +21,13 @@ from grant import (
     project_decisions,
     project_findings,
     project_health,
+    project_issues,
     project_json,
     project_prs,
     project_questions,
 )
 from grant.config import Layout, layout
-from grant.project_records import LANES, Checkout, Epic, Snapshot, Task
+from grant.project_records import LANES, Checkout, Epic, Issue, Snapshot, Task
 
 
 class UniqueLoader(yaml.SafeLoader):
@@ -86,7 +87,7 @@ def linked_from_roadmap(root: Path, pages: dict[Path, check_docs.Page], epic: Ep
     return False
 
 
-def validate_records(epics: dict[Path, Epic]) -> list[str]:
+def validate_records(epics: dict[Path, Epic], issues: dict[Path, Issue]) -> list[str]:
     """Check record and dependency invariants independently of checkout paths."""
     errors: list[str] = []
     owners: dict[str, Path] = {}
@@ -112,7 +113,7 @@ def validate_records(epics: dict[Path, Epic]) -> list[str]:
         for task in epic.tasks:
             tasks[task.id] = task
             where = f"{path}: {task.id}"
-            errors.extend(f"{where}: {issue}" for issue in task.issues())
+            errors.extend(f"{where}: {issue}" for issue in task.validation_errors())
 
     questions = {q.id for e in epics.values() for q in e.questions}
     for path, epic in epics.items():
@@ -134,6 +135,22 @@ def validate_records(epics: dict[Path, Epic]) -> list[str]:
                 if role in ("supports", "challenges") and not question.hypothesis:
                     errors.append(f"{where}: {role} requires a hypothesis")
 
+    scopes = questions | {e.id for e in epics.values()}
+    for path, issue in issues.items():
+        where = f"{path}: {issue.id}"
+        if issue.id in owners:
+            errors.append(f"{where}: duplicate id (first in {owners[issue.id]})")
+        owners[issue.id] = path
+        errors.extend(f"{where}: {message}" for message in issue.validation_errors())
+        if len(issue.affects) != len(set(issue.affects)):
+            errors.append(f"{where}: affects: repeated id")
+        for key in issue.affects:
+            if key not in scopes:
+                errors.append(f"{where}: affects: unknown epic or question {key}")
+        for key in issue.tasks:
+            if key not in tasks:
+                errors.append(f"{where}: tasks: unknown task {key}")
+
     graph = TopologicalSorter[str]()
     for key, task in tasks.items():
         where = f"{owners[key]}: {key}: depends_on"
@@ -153,9 +170,14 @@ def validate_records(epics: dict[Path, Epic]) -> list[str]:
 
 
 def validate(
-    root: Path, epics: dict[Path, Epic], tracked: set[Path], pages: dict[Path, check_docs.Page], config: Layout
+    root: Path,
+    epics: dict[Path, Epic],
+    issues: dict[Path, Issue],
+    tracked: set[Path],
+    pages: dict[Path, check_docs.Page],
+    config: Layout,
 ) -> tuple[list[str], set[Path]]:
-    errors = validate_records(epics)
+    errors = validate_records(epics, issues)
     specs = check_docs.design_specs(pages, config.specs) & tracked
     uncovered = specs.copy()
     for path, epic in epics.items():
@@ -183,6 +205,13 @@ def validate(
                     except (ValueError, OSError) as exc:
                         errors.append(f"{where}: evidence.{role}: {exc}")
 
+    for path, issue in issues.items():
+        for field, links in (("evidence", issue.evidence), ("verification", issue.verification or [])):
+            for link in links:
+                try:
+                    reference(root, pages, tracked, link)
+                except (ValueError, OSError) as exc:
+                    errors.append(f"{path}: {issue.id}: {field}: {exc}")
     return errors, uncovered
 
 
@@ -293,6 +322,7 @@ def brief(root: Path, snapshot: Snapshot, prs: list[project_prs.PullRequest] | N
     active = [e for e in epics if e.state == "active"]
     active.sort(key=lambda e: not e.focus)
     focus = snapshot.focus
+    focus_issues = snapshot.linked_issues(focus.id) if focus else []
     affected, focus_blockers, immediate = bottlenecks(tasks, owners)
     doing = [t for e in active for t in e.tasks if t.status == "in_progress"]
     waiting = [
@@ -308,6 +338,7 @@ def brief(root: Path, snapshot: Snapshot, prs: list[project_prs.PullRequest] | N
             checkout=checkout(root).model_dump(),
             focus=project_json.epic_record(focus) if focus else None,
             focus_blockers=sorted(focus_blockers),
+            issues=[i.model_dump() for i in focus_issues],
             findings=[project_findings.record(snapshot, t) for t in focus.tasks if project_findings.current(t)]
             if focus
             else [],
@@ -340,6 +371,9 @@ def brief(root: Path, snapshot: Snapshot, prs: list[project_prs.PullRequest] | N
             print(f"  Review choices and alternatives with 'grant decisions {focus.id}'.")
         if focus.questions:
             print(f"  Explore evidence and unknowns with 'grant question {focus.id}'.")
+        if focus_issues:
+            project_issues.warnings(focus_issues, "  ")
+            print(f"  Inspect known issues with 'grant issues {focus.id}'.")
         if focus_blockers:
             print(f"  Blocking {focus.id}  {', '.join(sorted(focus_blockers))}")
         for task in focus.tasks:
@@ -396,7 +430,15 @@ def brief(root: Path, snapshot: Snapshot, prs: list[project_prs.PullRequest] | N
     print("Inspect criteria and evidence with 'grant show <task>'. List commands with 'grant help'.")
 
 
-def historical_epics(root: Path, revision: str) -> tuple[str, list[Epic]]:
+def read_record(source: Path, text: str, records: Path, epics: dict[Path, Epic], issues: dict[Path, Issue]) -> None:
+    if source.parent == records:
+        epics[source] = parse_epic(text)
+    else:
+        raw = cast(object, yaml.load(text, Loader=UniqueLoader))
+        issues[source] = Issue.model_validate(raw)
+
+
+def historical_snapshot(root: Path, revision: str) -> tuple[str, Snapshot]:
     """Read only the tracker blobs at one resolved commit, without checking it out."""
     resolved = subprocess.run(
         ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", f"{revision}^{{commit}}"],
@@ -409,28 +451,31 @@ def historical_epics(root: Path, revision: str) -> tuple[str, list[Epic]]:
     commit = resolved.stdout.strip()
     records = layout(root, commit).records
     tree = subprocess.check_output(
-        ["git", "--literal-pathspecs", "ls-tree", "-z", commit, "--", f"{records}/"], cwd=root
+        ["git", "--literal-pathspecs", "ls-tree", "-rz", commit, "--", f"{records}/"], cwd=root
     )
     epics: dict[Path, Epic] = {}
+    issues: dict[Path, Issue] = {}
     for entry in tree.decode().split("\0"):
         if not entry:
             continue
         metadata, name = entry.split("\t", 1)
-        if not name.endswith((".yaml", ".yml")):
+        source = Path(name)
+        if source.parent not in (records, records / "issues") or source.suffix not in (".yaml", ".yml"):
             continue
         mode, _, oid = metadata.split()
         if mode not in ("100644", "100755"):
-            raise ValueError(f"{name}: epic must be a regular file")
+            kind = "epic" if source.parent == records else "issue"
+            raise ValueError(f"{name}: {kind} must be a regular file")
         data = subprocess.check_output(["git", "cat-file", "blob", oid], cwd=root)
         try:
-            epics[Path(name)] = parse_epic(data.decode())
+            read_record(source, data.decode(), records, epics, issues)
         except (ValueError, yaml.YAMLError, RecursionError, OverflowError) as exc:
             raise ValueError(f"{name}: {exc}") from exc
     if not epics:
         raise ValueError(f"no tracker records in {records} at that revision")
-    if errors := validate_records(epics):
+    if errors := validate_records(epics, issues):
         raise ValueError("\n".join(errors))
-    return commit, list(epics.values())
+    return commit, Snapshot(list(epics.values()), {i.id: i for i in issues.values()})
 
 
 def show_focus_change(before: Snapshot, after: Snapshot) -> None:
@@ -570,6 +615,7 @@ def task_changes(before: Snapshot, after: Snapshot) -> dict[str, list[str]]:
 
 def changes(base: str, current: Checkout, before: Snapshot, after: Snapshot, *, as_json: bool) -> None:
     decisions = project_decisions.changes(before, after)
+    issues = list(project_issues.changes(before, after))
     if as_json:
 
         def focus(snapshot: Snapshot) -> dict[str, object]:
@@ -584,6 +630,7 @@ def changes(base: str, current: Checkout, before: Snapshot, after: Snapshot, *, 
             checkout=current.model_dump(),
             focus={"before": focus(before), "after": focus(after)},
             decisions=decisions,
+            issues=[change.record() for change in issues],
             epics=[
                 {
                     "id": key,
@@ -608,6 +655,8 @@ def changes(base: str, current: Checkout, before: Snapshot, after: Snapshot, *, 
     groups = task_changes(before, after)
     if decisions:
         groups["Decisions"] = [project_decisions.describe_change(change) for change in decisions]
+    if issues:
+        groups["Issues"] = [change.describe() for change in issues]
     if epics := epic_changes(before, after):
         groups["Epics"] = epics
     if not groups:
@@ -616,6 +665,7 @@ def changes(base: str, current: Checkout, before: Snapshot, after: Snapshot, *, 
     for heading in (
         "Focus updates",
         "Decisions",
+        "Issues",
         "Epics",
         "Completed",
         "Other updates",
@@ -805,11 +855,13 @@ def run(
     value: str = "",
     *operands: str,
     include_planned: bool = False,
+    include_resolved: bool = False,
     github: bool = False,
     as_json: bool = False,
 ) -> int:
     root = root.resolve()
     epics: dict[Path, Epic] = {}
+    issues: dict[Path, Issue] = {}
     errors: list[str] = []
     files = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
     tracked = {Path(name) for name in files.decode().split("\0") if name}
@@ -822,16 +874,22 @@ def run(
     if not folder.resolve().is_relative_to(root):
         print(f"Records must be inside the checkout: {config.records}", file=sys.stderr)
         return 1
-    for path in sorted([*folder.glob("*.yaml"), *folder.glob("*.yml")]):
+    issue_dir = folder / "issues"
+    if issue_dir.is_symlink():
+        print(f"{config.records / 'issues'} must not be a symlink", file=sys.stderr)
+        return 1
+    paths = (path for directory in (folder, issue_dir) for ext in ("*.yaml", "*.yml") for path in directory.glob(ext))
+    for path in sorted(paths):
         source = path.relative_to(root)
+        kind = "epic" if path.parent == folder else "issue"
         if source not in tracked:
-            errors.append(f"{source}: epic is not tracked by Git. Stage it or move it out of {config.records}.")
+            errors.append(f"{source}: {kind} is not tracked by Git. Stage it or move it out of {config.records}.")
             continue
         if path.is_symlink() or not path.is_file():
-            errors.append(f"{source}: epic must be a regular file")
+            errors.append(f"{source}: {kind} must be a regular file")
             continue
         try:
-            epics[source] = parse_epic(path.read_text(encoding="utf-8"))
+            read_record(source, path.read_text(encoding="utf-8"), config.records, epics, issues)
         except (ValueError, OSError, yaml.YAMLError, RecursionError, OverflowError) as exc:
             errors.append(f"{source}: {exc}")
     if not epics and not errors and command in ("check", "brief"):
@@ -839,14 +897,14 @@ def run(
             f"No project records in {config.records}. Add a tracked YAML epic or configure grant.toml.", file=sys.stderr
         )
     pages = check_docs.documents(root)
-    issues, uncovered = validate(root, epics, tracked, pages, config)
-    errors.extend(issues)
+    problems, uncovered = validate(root, epics, issues, tracked, pages, config)
+    errors.extend(problems)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
         return 1
 
-    snapshot = Snapshot(list(epics.values()))
+    snapshot = Snapshot(list(epics.values()), {i.id: i for i in issues.values()})
     tasks = snapshot.tasks
     prs = None
     if github and command in ("brief", "ready"):
@@ -856,7 +914,7 @@ def run(
             print(f"Cannot check open PRs: {exc}", file=sys.stderr)
             return 1
     if command == "check":
-        print(f"Epics: {len(epics)}. Tasks: {len(tasks)}. Errors: 0.")
+        print(f"Epics: {len(epics)}. Tasks: {len(tasks)}. Issues: {len(issues)}. Errors: 0.")
         if uncovered:
             print(f"Warning: {len(uncovered)} specs have no tracked tasks.", file=sys.stderr)
         for path, epic in epics.items():
@@ -867,8 +925,7 @@ def run(
         try:
             base = before = skipped = None
             try:
-                base, previous = historical_epics(root, revision)
-                before = Snapshot(previous)
+                base, before = historical_snapshot(root, revision)
             except ValueError as exc:
                 if value:
                     raise
@@ -897,6 +954,14 @@ def run(
         except ValueError as exc:
             print(f"Cannot show questions: {exc}", file=sys.stderr)
             return 1
+    elif command in ("issues", "issue"):
+        try:
+            project_issues.show(
+                snapshot, value, detail=command == "issue", include_resolved=include_resolved, as_json=as_json
+            )
+        except ValueError as exc:
+            print(f"Cannot show issues: {exc}", file=sys.stderr)
+            return 1
     elif command in ("decisions", "decision"):
         try:
             project_decisions.show(snapshot, value, as_json=as_json)
@@ -915,13 +980,12 @@ def run(
             if value == "since":
                 if len(operands) not in (1, 2):
                     raise ValueError("expected findings since <revision> [end-revision]")
-                start, previous = historical_epics(root, operands[0])
+                start, previous = historical_snapshot(root, operands[0])
                 if len(operands) == 2:
-                    end, later = historical_epics(root, operands[1])
-                    current = Snapshot(later)
+                    end, current = historical_snapshot(root, operands[1])
                 else:
                     end = checkout(root)
-                project_findings.compare_revisions(start, Snapshot(previous), end, current, as_json=as_json)
+                project_findings.compare_revisions(start, previous, end, current, as_json=as_json)
             elif value == "diff":
                 if len(operands) != 2:
                     raise ValueError("expected findings diff <task> <task>")
@@ -937,8 +1001,8 @@ def run(
             return 1
     elif command == "changes":
         try:
-            base, previous = historical_epics(root, value)
-            changes(base, checkout(root), Snapshot(previous), snapshot, as_json=as_json)
+            base, previous = historical_snapshot(root, value)
+            changes(base, checkout(root), previous, snapshot, as_json=as_json)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             print(f"Cannot compare project with {value!r}: {exc}", file=sys.stderr)
             return 1
@@ -969,6 +1033,7 @@ def run(
             if owner.pause_reason:
                 print(f"  Paused: {owner.pause_reason}")
             show_task(owner, task, tasks, details=True)
+            project_issues.warnings(snapshot.linked_issues(task.id))
             if snapshot.linked_decisions(task.id):
                 print(f"Review related choices with 'grant decisions {task.id}'.")
     elif command == "status":
@@ -1020,6 +1085,19 @@ def main() -> int:
     _ = actions.add_parser(
         "question", help="explore hypotheses, findings and open experiments", aliases=["questions"], parents=[output]
     ).add_argument("value", nargs="?", default="", metavar="epic|question")
+    issues = actions.add_parser(
+        "issues", help="list known issues recorded in Git", parents=[output], allow_abbrev=False
+    )
+    _ = issues.add_argument(
+        "filters",
+        nargs="*",
+        metavar="all|epic|question|task",
+        help="optionally start with 'all' to include resolved issues, then filter by one ID",
+    )
+    _ = issues.add_argument("--all", action="store_true", help="include resolved issues")
+    _ = actions.add_parser(
+        "issue", help="inspect a known issue, its impact and evidence", parents=[output], allow_abbrev=False
+    ).add_argument("value", metavar="id")
     _ = actions.add_parser(
         "decisions", help="inspect choices and when to revisit them", aliases=["decision"], parents=[output]
     ).add_argument("value", nargs="?", default="", metavar="decision|epic|question|task")
@@ -1065,6 +1143,15 @@ def main() -> int:
         parser.error(f"no Git working tree at {args.C}")
     root = Path(top.rstrip("\n"))
     github = bool(getattr(args, "include_github", False))
+    if command == "issues":
+        filters = cast(list[str], args.filters)
+        all_first = filters[:1] == ["all"]
+        if all_first:
+            filters = filters[1:]
+        if len(filters) > 1:
+            issues.error("expected issues [all] [epic|question|task] [--all]")
+        scope = filters[0].removeprefix("id:") if filters else ""
+        return run(root, command, scope, include_resolved=all_first or cast(bool, args.all), as_json=as_json)
     if command == "findings":
         operands = cast(list[str], args.operands)
         return run(root, command, value, *operands, as_json=as_json)

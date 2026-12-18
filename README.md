@@ -57,6 +57,12 @@ metadata alongside the Markdown files that changed.
 
 ## Start a project
 
+If you have a reproducible problem before you have a plan, start with a
+[standalone issue](docs/records.md#standalone-issues). You can add links
+to work later.
+
+### Track planned work
+
 Create `docs/research/roadmap.md` with a heading and a link.
 
 ```md

@@ -118,7 +118,7 @@ class Issue(Record):
     title: str
     kind: Literal["implementation", "model", "evaluation", "data", "design"]
     status: Literal["open", "mitigated", "accepted", "resolved"]
-    affects: Annotated[list[Identifier], Field(min_length=1)]
+    affects: list[Identifier] = Field(default_factory=list)
     tasks: dict[Identifier, Literal["limits", "observed_in", "mitigated_by"]] = Field(default_factory=dict)
     observation: str
     impact: str

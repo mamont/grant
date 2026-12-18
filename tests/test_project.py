@@ -2270,7 +2270,7 @@ def test_issue_history_follows_layout_and_id(repo: Path, capsys: pytest.CaptureF
         ({"status": "done"}, "status"),
         ({"kind": "unknown"}, "kind"),
         ({"impact": " "}, "impact"),
-        ({"affects": []}, "affects"),
+        ({"affects": None}, "affects"),
         ({"affects": ["search", "search"]}, "repeated id"),
         ({"affects": ["review"]}, "unknown epic or question"),
         ({"tasks": {"search": "limits"}}, "unknown task search"),
@@ -2329,6 +2329,55 @@ def test_issues_cli(repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch:
         assert exc.value.code == 2
 
 
+def test_documented_standalone_issue_without_roadmap(repo: Path, capsys: pytest.CaptureFixture[str]):
+    (repo / "docs/research/roadmap.md").unlink()
+    write(repo, "docs/search-report.md", "# Examples\n")
+    write(repo, "docs/project/issues/hyphenated-queries.yaml", documented_yaml("Standalone issues"))
+    subprocess.run(["git", "add", "docs"], cwd=repo, check=True)
+    assert run(repo, "check") == 0
+    check = capsys.readouterr()
+    assert "Epics: 0. Tasks: 0. Issues: 1." in check.out and "No project records" not in check.err
+    assert run(repo, "issues") == 0
+    listing = capsys.readouterr().out
+    assert "hyphenated-queries" in listing and "Readers can miss" in listing and "  /  " not in listing
+    assert run(repo, "issue", "hyphenated-queries") == 0
+    detail = capsys.readouterr().out
+    assert "Affects" not in detail and "docs/search-report.md#examples" in detail
+    [record] = json_rows(json_view(repo, capsys, "issues")["issues"])
+    assert record["affects"] == [] and record["tasks"] == {}
+    assert run(repo, "brief") == 0
+    brief = capsys.readouterr().out
+    assert "grant issues all" in brief and "grant show <task>" not in brief
+    assert json_view(repo, capsys, "brief")["issues"] == []
+    commit_tracker(repo)
+
+    issue(repo, affects=[], status="resolved", resolution="Split terms.", verification=["tests/test_retrieve.py"])
+    [change] = json_rows(json_view(repo, capsys, "changes", "HEAD")["issues"])
+    assert change["before"] == record and json_record(change["after"])["status"] == "resolved"
+    assert run(repo, "changes", "HEAD") == 0
+    history = capsys.readouterr().out
+    assert "grant issue <id>" in history and "grant show <task>" not in history
+    assert json_view(repo, capsys, "issues")["issues"] == []
+
+
+def test_standalone_issue_only_warns_after_linking(repo: Path, capsys: pytest.CaptureFixture[str]):
+    epic(repo, "search", task("index-pages", "research"), focus=True)
+    issue(repo, affects=[])
+    commit_tracker(repo)
+    for scope in ("search", "index-pages"):
+        assert json_view(repo, capsys, "issues", scope)["issues"] == []
+    before = json_view(repo, capsys, "brief")
+    assert before["issues"] == []
+    issue(repo, affects=[], tasks={"index-pages": "limits"})
+    after = json_view(repo, capsys, "brief")
+    assert after["ready"] == before["ready"]
+    [linked] = json_rows(after["issues"])
+    assert linked["id"] == "hyphenated-queries"
+    assert json_view(repo, capsys, "issues", "search")["issues"] == [linked]
+    [change] = json_rows(json_view(repo, capsys, "changes", "HEAD")["issues"])
+    assert json_record(change["before"])["tasks"] == {} and change["after"] == linked
+
+
 def test_documented_issue(repo: Path, capsys: pytest.CaptureFixture[str]):
     epic(
         repo,
@@ -2338,7 +2387,7 @@ def test_documented_issue(repo: Path, capsys: pytest.CaptureFixture[str]):
         task("expand-terms", "tooling"),
     )
     write(repo, "docs/search-report.md", "# Examples\n\n# Tokenization\n")
-    write(repo, "docs/project/issues/hyphenated-queries.yaml", documented_yaml("Known issues"))
+    write(repo, "docs/project/issues/hyphenated-queries.yaml", documented_yaml("Linking issues to work"))
     subprocess.run(["git", "add", "docs"], cwd=repo, check=True)
     assert run(repo, "issues", "review-queries") == 0
     assert "Observed in  review-queries" in capsys.readouterr().out

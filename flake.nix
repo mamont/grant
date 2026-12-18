@@ -23,7 +23,10 @@
             makeWrapperArgs = [ "--prefix" "PATH" ":" "${pkgs.gitMinimal}/bin" ];
             nativeCheckInputs = [ pkgs.gitMinimal python.pytestCheckHook ];
             pythonImportsCheck = [ "grant.project" ];
-            meta.mainProgram = "grant";
+            meta = {
+              mainProgram = "grant";
+              license = pkgs.lib.licenses.mit;
+            };
           };
         });
     };

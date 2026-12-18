@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "grant-cli"
 version = "0.1.0"
 description = "Project memory and navigation for coding agents"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = ["markdown-it-py>=4,<5", "pydantic>=2.7,<3", "PyYAML>=6,<7"]
 

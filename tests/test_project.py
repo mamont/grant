@@ -450,6 +450,9 @@ def test_gantt_paused_prerequisites_propagate_until_resumed(repo: Path):
 def test_gantt_empty_and_escaped_output_and_failed_refresh(repo: Path, capsys: pytest.CaptureFixture[str]):
     output = repo / "build/project-gantt.html"
     assert gantt(repo) == {}
+    html = output.read_text(encoding="utf-8")
+    assert "<title>Grant · Dependency stages</title>" in html
+    assert "Grant / Project roadmap" in html
     assert output.as_uri() in capsys.readouterr().out
     title = 'Read "</script><b>example</b>" & review'
     epic(repo, "pilot", task("review", "research", title=title))

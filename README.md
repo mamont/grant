@@ -4,9 +4,9 @@ Project memory and navigation for coding agents. Grant reads work, dependencies
 and evidence from a Git working tree. Start with `grant brief`, then follow
 the sources behind a claim before acting on it.
 
-Grant is experimental. It was extracted from Doomguy's `just project` at
-`494c5d895b303336e78d5911633fd98785564967`. Existing epic files work with the
-default layout. The tool does not infer a project's priorities from its history.
+Grant is experimental. You choose the project's priorities in YAML records
+that live alongside your code. Grant uses those records to show which tasks
+are ready, what blocks the others and where to find the evidence.
 
 ## Run locally
 
@@ -15,8 +15,8 @@ against a checkout that has project records.
 
 ```sh
 just grant help
-just grant -C ../doomguy brief
-just grant -C ../doomguy check
+just grant -C ../my-project brief
+just grant -C ../my-project check
 just check
 ```
 
@@ -27,7 +27,7 @@ path input on a clean source directory.
 
 ```sh
 nix build
-./result/bin/grant -C ../doomguy summary
+./result/bin/grant -C ../my-project summary
 ```
 
 The executable uses the current working tree from any subdirectory.
@@ -100,14 +100,25 @@ establish the truth of a claim or grant approval to start work.
 
 ## Share a pinned installation
 
-After the source is available on the configured remote, add a flake input
-in the consuming project's `devenv.yaml`. For private access with an SSH key
-use the Git URL.
+To fetch Grant only when someone runs `just project`, add this recipe to
+your project's `justfile`. Replace `<commit>` with the full Git SHA of the
+revision you reviewed. The first run downloads Grant and its dependencies.
+
+```just
+[positional-arguments]
+project *args='brief':
+    @uvx --from 'git+https://github.com/mamont/grant.git@<commit>' grant "$@"
+```
+
+Run `just project` for the brief or `just project check` to validate the records.
+
+To install Grant as part of a shared Nix environment, add the flake input
+to your project's `devenv.yaml`.
 
 ```yaml
 inputs:
   grant:
-    url: git+ssh://git@github.com/mamont/grant.git
+    url: git+https://github.com/mamont/grant.git
 ```
 
 Include the package in `devenv.nix` and commit the consumer's `devenv.lock`.
@@ -119,13 +130,6 @@ Include the package in `devenv.nix` and commit the consumer's `devenv.lock`.
 }
 ```
 
-A project can choose its own just shortcut. This wrapper keeps both
-`just project brief` and `just p brief` available.
+## License
 
-```just
-alias p := project
-
-[positional-arguments]
-project *args:
-    @grant "$@"
-```
+[MIT](LICENSE)

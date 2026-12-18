@@ -206,8 +206,12 @@ def validate(
                         errors.append(f"{where}: evidence.{role}: {exc}")
 
     for path, issue in issues.items():
-        for field, links in (("evidence", issue.evidence), ("verification", issue.verification or [])):
-            for link in links:
+        for field, links in (
+            ("evidence", issue.evidence),
+            ("diagnosis_evidence", issue.diagnosis_evidence),
+            ("verification", issue.verification),
+        ):
+            for link in links or []:
                 try:
                     reference(root, pages, tracked, link)
                 except (ValueError, OSError) as exc:

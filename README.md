@@ -91,7 +91,7 @@ specs = "docs/specs"
 | `grant status PATH` | Find tasks citing a file |
 | `grant issues`, `grant issues all` | List known issues in Git, optionally including resolved ones |
 | `grant issues search` | Filter by epic, question or task ID |
-| `grant issue ID` | Read the observation, impact, linked tasks and evidence |
+| `grant issue ID` | Read the observation, extent, impact, diagnosis, linked tasks and evidence |
 | `grant deps TASK` | Trace dependencies and external actions |
 | `grant question`, `grant decisions`, `grant evidence` | Explore research questions, choices and evidence quality |
 | `grant findings diff LEFT RIGHT` | Compare two current task conclusions |

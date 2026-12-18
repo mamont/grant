@@ -13,12 +13,12 @@ def new_warnings(before: Snapshot, after: Snapshot, task: str) -> Iterator[dict[
         prior = before.issues.get(issue.id)
         if prior is None:
             reason = "added"
+        elif prior.tasks.get(task) != "limits":
+            reason = "linked"
         elif prior.status == "resolved" or (
             prior.status in ("mitigated", "accepted") and issue.status in ("open", "diagnosed")
         ):
             reason = "reopened"
-        elif prior.tasks.get(task) != "limits":
-            reason = "linked"
         else:
             continue
         yield {"task": task, "issue": issue.id, "kind": reason, "status": issue.status, "impact": issue.impact}

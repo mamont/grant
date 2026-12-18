@@ -2145,6 +2145,35 @@ def test_diagnosis_keeps_the_warning_without_reopening_the_issue(repo: Path, cap
     assert notice["kind"] == "reopened" and notice["status"] == "diagnosed"
 
 
+@pytest.mark.parametrize(
+    "prior",
+    [
+        {"status": "mitigated", "mitigation": "Search both spellings."},
+        {"status": "accepted", "rationale": "Only exact titles are supported."},
+        {"status": "resolved", "resolution": "Split terms.", "verification": ["tests/test_retrieve.py"]},
+    ],
+)
+@pytest.mark.parametrize("status", ["open", "diagnosed"])
+def test_reopening_distinguishes_new_limits_per_finding(
+    repo: Path, capsys: pytest.CaptureFixture[str], prior: dict[str, object], status: str
+):
+    result = task(
+        "index-pages", "research", status="done", evidence={"findings": ["results.md"]}, conclusion="Matched."
+    )
+    epic(repo, "search", result, dict(result, id="review-queries"))
+    issue(repo, tasks={"index-pages": "limits", "review-queries": "observed_in"}, **prior)
+    commit_tracker(repo)
+
+    diagnosis = "Only the index splits hyphens." if status == "diagnosed" else None
+    issue(repo, tasks={"index-pages": "limits", "review-queries": "limits"}, status=status, diagnosis=diagnosis)
+    data = json_view(repo, capsys, "findings", "since", "HEAD")
+    assert data["changes"] == []
+    assert {row["task"]: row["kind"] for row in json_rows(data["issue_notices"])} == {
+        "index-pages": "reopened",
+        "review-queries": "linked",
+    }
+
+
 def test_issue_without_tasks_and_invalid_scopes(repo: Path, capsys: pytest.CaptureFixture[str]):
     epic(repo, "search", questions=({"id": "coverage", "prompt": "Which spellings match?"},))
     issue(repo, affects=["coverage"], status="accepted", rationale="The index only supports exact titles.")

@@ -195,6 +195,11 @@ compares records by ID, so a rename alone has no effect. If a new,
 reopened or newly linked issue limits an otherwise unchanged finding,
 `grant findings since REV` reports the warning separately from changes
 to results. For scripts, `--json` puts these warnings in `issue_notices`.
+Grant classifies each warning by finding. For example, suppose a workaround
+fails and the issue returns from `mitigated` to `diagnosed`. If it still
+limits `index-pages` and now also limits `review-queries`, Grant reports
+`reopened` for `index-pages` and `linked` for `review-queries`.
+
 Each finding and question lists applicable warning IDs in `issues`, while
 the issue commands return full records with task roles. All of these
 queries work offline.

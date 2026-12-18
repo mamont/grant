@@ -3,7 +3,7 @@
 import re
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 from urllib.parse import unquote, urlsplit
@@ -11,6 +11,8 @@ from urllib.parse import unquote, urlsplit
 import yaml
 from markdown_it import MarkdownIt
 
+from grant.config import Layout
+from grant.project_records import Decision, Epic, Snapshot
 from grant.yaml_loader import UniqueLoader
 
 MARKDOWN = MarkdownIt().enable("table")
@@ -27,6 +29,7 @@ class Heading:
 class Page:
     front_matter: str | None = None
     unterminated: bool = False
+    proposal_hint: bool = False
     headings: dict[str, Heading] = field(default_factory=dict)
     links: list[tuple[int, str]] = field(default_factory=list)
 
@@ -37,9 +40,9 @@ class Page:
         return [link for line, link in self.links if line >= start.line and (end is None or line < end)]
 
 
-def parse(text: str) -> Page:
+def parse(text: str, *, design: bool = False) -> Page:
     page = Page()
-    lines = text.splitlines(keepends=True)
+    lines = text.splitlines(keepends=True) if design else []
     if lines and lines[0].strip() == "---":
         end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
         if end is None:
@@ -48,6 +51,8 @@ def parse(text: str) -> Page:
             page.front_matter = "".join(lines[1:end])
             # Blank metadata without shifting diagnostics or creating a Setext heading.
             text = "\n" * (end + 1) + "".join(lines[end + 1 :])
+    if design:
+        page.proposal_hint = bool(re.match(r"\s*(?:# [^\n]*\n\s*)?\*\*(?:Proposed|Partially implemented)\b", text))
     tokens = MARKDOWN.parse(text)
     for i, block in enumerate(tokens):
         if block.type != "inline" or not block.map or not block.children:
@@ -76,14 +81,18 @@ def parse(text: str) -> Page:
     return page
 
 
-def documents(root: Path, *, include_untracked: bool = False) -> dict[Path, Page]:
+def is_design_page(path: Path, folder: Path) -> bool:
+    return folder in path.parents and (path.name != "README.md" or folder / "proposals" in path.parents)
+
+
+def documents(root: Path, folder: Path, *, include_untracked: bool = False) -> dict[Path, Page]:
     options = ["-co", "--exclude-standard"] if include_untracked else []
     files = subprocess.check_output(["git", "ls-files", *options, "-z", "--", "*.md"], cwd=root)
     pages: dict[Path, Page] = {}
     for name in sorted(files.decode().split("\0")):
         path = Path(name)
         if (root / path).is_file() and (root / path).resolve().is_relative_to(root):
-            pages[path] = parse((root / path).read_text(encoding="utf-8"))
+            pages[path] = parse((root / path).read_text(encoding="utf-8"), design=is_design_page(path, folder))
     return pages
 
 
@@ -132,6 +141,8 @@ class Proposal:
     status: str
     targets: list[str]
     reopens_when: str | None
+    remaining: str | None
+    decision: str | None
 
 
 def proposal(path: Path, page: Page, specs: set[Path], folder: Path) -> Proposal | None:
@@ -144,24 +155,34 @@ def proposal(path: Path, page: Page, specs: set[Path], folder: Path) -> Proposal
         if separate:
             raise ValueError("expected front matter with status and lands-in")
         return None
-    if not separate and not re.search(r"^proposal\s*:", page.front_matter, re.MULTILINE):
-        return None
     raw = cast(object, yaml.load(page.front_matter, Loader=UniqueLoader))
     if not isinstance(raw, dict):
         raise ValueError("expected a front matter mapping")
     fields = cast(dict[str, object], raw)
-    if not separate and "proposal" not in fields:
-        return None
+    allowed = {"status", "lands-in"} if separate else {"proposal"}
+    for key in fields:
+        if key not in allowed | {"reopens-when", "remaining", "decision"}:
+            raise ValueError(f"unknown proposal field {key!r}")
+
+    def text(key: str) -> str | None:
+        if key not in fields:
+            return None
+        value = fields[key]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"expected text in {key}")
+        return value.strip()
+
+    remaining = text("remaining")
     status = fields.get("status" if separate else "proposal")
     if not isinstance(status, str) or status not in ("proposed", "in-progress", "parked"):
         raise ValueError("expected proposal status proposed, in-progress or parked")
-    condition = fields.get("reopens-when")
-    if condition is not None and (not isinstance(condition, str) or not condition.strip()):
-        raise ValueError("expected text in reopens-when")
-    if (status == "parked") != bool(condition):
-        raise ValueError("reopens-when is required only for parked proposals")
-    if not separate and "lands-in" in fields:
-        raise ValueError("an in-place proposal already has an owner, omit lands-in")
+    condition = text("reopens-when")
+    decision = text("decision")
+    if status == "parked":
+        if bool(condition) == bool(decision):
+            raise ValueError("parked proposals require exactly one of reopens-when or decision")
+    elif condition or decision:
+        raise ValueError("reopens-when and decision only apply to parked proposals")
     value = fields.get("lands-in") if separate else path.relative_to(folder).as_posix()
     if not isinstance(value, str) or not value.strip():
         raise ValueError("lands-in must name at least one spec")
@@ -187,7 +208,7 @@ def proposal(path: Path, page: Page, specs: set[Path], folder: Path) -> Proposal
             raise ValueError(f"{name} already exists, remove (new)")
         if target == name and folder / name not in specs:
             raise ValueError(f"unknown lands-in spec {name}, mark a future spec with (new)")
-    return Proposal(path, status, targets, condition)
+    return Proposal(path, status, targets, condition, remaining, decision)
 
 
 def proposals(pages: dict[Path, Page], specs: set[Path], folder: Path) -> tuple[list[Proposal], list[str]]:
@@ -204,11 +225,70 @@ def proposals(pages: dict[Path, Page], specs: set[Path], folder: Path) -> tuple[
     return records, errors
 
 
-def check(root: Path, pages: dict[Path, Page], folder: Path) -> int:
+def tracked_decisions(root: Path, folder: Path) -> dict[str, Decision]:
+    """Read only tracked epics when a proposal explicitly needs a decision."""
+    names = subprocess.check_output(["git", "--literal-pathspecs", "ls-files", "-z", "--", str(folder)], cwd=root)
+    decisions: dict[str, Decision] = {}
+    for name in names.decode().split("\0"):
+        source = Path(name)
+        if source.parent != folder or source.suffix not in (".yaml", ".yml"):
+            continue
+        path = root / source
+        if not path.exists():
+            continue
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+            raise ValueError(f"{source}: expected a regular epic file inside the checkout")
+        try:
+            raw = cast(object, yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueLoader))
+            epic = Epic.model_validate(raw)
+        except (ValueError, OSError, yaml.YAMLError, RecursionError, OverflowError) as exc:
+            raise ValueError(f"{source}: {exc}") from exc
+        for item in epic.decisions:
+            if item.id in decisions:
+                raise ValueError(f"{source}: duplicate decision {item.id}")
+            decisions[item.id] = item
+    return decisions
+
+
+def current_proposals(
+    root: Path, pages: dict[Path, Page], specs: set[Path], config: Layout, snapshot: Snapshot | None = None
+) -> tuple[list[Proposal], list[str]]:
+    records, errors = proposals(pages, specs, config.specs)
+    if not any(record.decision for record in records):
+        return records, errors
+    try:
+        decisions = (
+            {key: pair[1] for key, pair in snapshot.decisions.items()}
+            if snapshot
+            else tracked_decisions(root, config.records)
+        )
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        return records, [*errors, str(exc)]
+    for i, record in enumerate(records):
+        if not record.decision:
+            continue
+        decision = decisions.get(record.decision)
+        if not decision:
+            errors.append(f"{record.path}:1: unknown tracked decision {record.decision!r}")
+        elif decision.status != "deferred":
+            errors.append(f"{record.path}:1: decision {decision.id} must be deferred, found {decision.status}")
+        else:
+            records[i] = replace(record, reopens_when=decision.revisit)
+    return records, errors
+
+
+def check(root: Path, pages: dict[Path, Page], config: Layout) -> int:
+    folder = config.specs
     specs = design_specs(pages, folder)
-    _, errors = proposals(pages, specs, folder)
+    records, errors = current_proposals(root, pages, specs, config)
     index = folder / "README.md"
     indexed: set[Path] = set()
+    expected = {path for path in specs if pages[path].proposal_hint}
+    proposal_links: set[str] = set()
+    if index in pages:
+        for anchor, heading in pages[index].headings.items():
+            if re.match(r"^(Proposals|Proposed)\b", heading.title, re.IGNORECASE):
+                proposal_links.update(pages[index].section_links(anchor))
     count = 0
     for source, page in pages.items():
         for line, link in page.links:
@@ -221,11 +301,17 @@ def check(root: Path, pages: dict[Path, Page], folder: Path) -> int:
                 count += 1
                 if source == index:
                     indexed.add(target)
+                    if link in proposal_links and target in specs:
+                        expected.add(target)
     if specs and index not in pages:
         errors.append(f"{index}:1: missing design index")
     else:
         for path in sorted(specs - indexed):
             errors.append(f"{index}:1: missing link to {path}")
+    if not errors:
+        declared = {folder / name for record in records for name in record.targets}
+        for path in sorted(expected - declared):
+            print(f"Warning: {path} signals proposed work but has no declared proposal.", file=sys.stderr)
     for error in errors:
         print(error, file=sys.stderr)
     print(f"Checked {len(pages)} Markdown files, {count} local links, {len(specs)} specs. Errors: {len(errors)}.")

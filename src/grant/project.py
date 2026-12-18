@@ -859,13 +859,12 @@ def run(
         print(f"Invalid grant.toml: {exc}", file=sys.stderr)
         return 1
     if command == "docs-changes":
-        return docs.changes(root, value, as_json)
+        return docs.changes(root, value, as_json, config)
     if command in ("docs-check", "docs-list", "docs-proposals"):
-        pages = check_docs.documents(root, include_untracked=True)
+        pages = check_docs.documents(root, config.specs, include_untracked=True)
         if command == "docs-check":
-            return check_docs.check(root, pages, config.specs)
-        specs = check_docs.design_specs(pages, config.specs)
-        return docs.browse(pages, specs, config.specs, command[5:], value, as_json)
+            return check_docs.check(root, pages, config)
+        return docs.browse(root, pages, config, command[5:], value, as_json)
     files = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
     tracked = {Path(name) for name in files.decode().split("\0") if name}
     folder = root / config.records
@@ -894,7 +893,7 @@ def run(
         print(
             f"No project records in {config.records}. Add a tracked YAML epic or configure grant.toml.", file=sys.stderr
         )
-    pages = check_docs.documents(root, include_untracked=command == "docs-show")
+    pages = check_docs.documents(root, config.specs, include_untracked=command == "docs-show")
     problems, uncovered = validate(root, epics, issues, tracked, pages, config)
     errors.extend(problems)
     if errors:
@@ -904,8 +903,7 @@ def run(
 
     snapshot = Snapshot(list(epics.values()), {i.id: i for i in issues.values()})
     if command == "docs-show":
-        specs = check_docs.design_specs(pages, config.specs)
-        return docs.browse(pages, specs, config.specs, "show", value, as_json, snapshot)
+        return docs.browse(root, pages, config, "show", value, as_json, snapshot)
     tasks = snapshot.tasks
     prs = None
     if github and command in ("brief", "ready"):

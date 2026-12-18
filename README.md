@@ -49,8 +49,11 @@ grant docs show search.md
 grant docs changes HEAD
 ```
 
-When tasks cite a spec, the spec view also shows their evidence links,
-known limitations and decisions sourced from the page.
+`list` shows each in-place proposal and its remaining work. An
+`[undeclared]` page can still have open questions or a separate proposal.
+`show` connects a spec to citing tasks, their known limitations and
+decisions sourced from the page. `changes` reports edits to proposal
+metadata alongside the Markdown files that changed.
 
 ## Start a project
 
@@ -104,7 +107,7 @@ specs = "docs/specs"
 | `grant docs check` | Validate documentation offline |
 | `grant docs list`, `grant docs proposals` | Find specs and proposed changes |
 | `grant docs show SPEC` | See proposals, citing tasks and decisions for a spec |
-| `grant docs changes REV` | List Markdown edits since a local revision |
+| `grant docs changes REV` | Compare proposal declarations and Markdown edits with a local revision |
 | `grant brief` | Read the main question, findings, blockers and next steps |
 | `grant summary` | See progress grouped in roadmap order |
 | `grant ready all --include-github` | Review available work and possible PR overlap |

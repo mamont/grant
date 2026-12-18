@@ -114,10 +114,37 @@ an alternative in a decision. Plan a fix as a task when appropriate.
 An issue alone never changes a task's readiness, completion or conclusion.
 If a problem invalidates an evaluation, reopen the task as well.
 
+## Standalone issues
+
+You can reproduce the failed search today, before anyone has planned
+a fix. Record the evidence while it is available. You can start with
+one issue and no roadmap, epics or tasks.
+
 Use one `.yaml` or `.yml` file directly under the `issues/` subdirectory of
-the configured records directory. The default path for this example is
-`docs/project/issues/hyphenated-queries.yaml`. It assumes an epic named
-`search`, three tasks and a tracked report with “Examples” and “Tokenization” headings.
+the configured records directory. Save this example as
+`docs/project/issues/hyphenated-queries.yaml`. It cites a test case under
+the “Examples” heading in `docs/search-report.md`.
+
+```yaml
+id: hyphenated-queries
+title: Search misses titles when the query contains a hyphen
+kind: design
+status: open
+observation: Searching for "sign-in" misses the guide titled "Sign in".
+impact: Readers can miss the right guide when punctuation differs.
+evidence: [docs/search-report.md#examples]
+```
+
+Stage the issue and the report, then run `grant check`, `grant issues`
+and `grant issue hyphenated-queries`. An issue with no links to work
+appears in the general list and stays out of filtered lists and focus
+warnings. Keep its ID when you add links so `grant changes REV` can
+follow the same issue.
+
+## Linking issues to work
+
+When work begins, edit the existing file. This version assumes an epic
+named `search`, three tasks and a new “Tokenization” section in the report.
 
 ```yaml
 id: hyphenated-queries
@@ -140,11 +167,13 @@ mitigation: Try both spellings when a query contains a hyphen.
 
 Stage the issue and any new evidence before running `grant check`. The
 ID must be unique across all records. Use `implementation`, `design`,
-`data`, `model` or `evaluation` for `kind`. Include at least one epic or
-question ID in `affects` and at least one tracked path in `evidence`.
-Evidence and verification paths can include Markdown headings.
+`data`, `model` or `evaluation` for `kind`. Include at least one tracked
+path in `evidence`. Evidence and verification paths can include Markdown
+headings.
 
-Task links are optional. Assign each linked task one role.
+Both `affects` and `tasks` are optional. Use `affects` for epic or question
+IDs. Omit it or use `affects: []` if none apply. Assign each linked task
+one role.
 
 | Role | Effect |
 | --- | --- |

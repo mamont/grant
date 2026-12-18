@@ -358,6 +358,11 @@ def brief(root: Path, snapshot: Snapshot, prs: list[project_prs.PullRequest] | N
         )
         return
     print(f"Checkout  {checkout(root)}")
+    if not epics and snapshot.issues:
+        print("No epics tracked. Browse recorded issues with 'grant issues all'.")
+        if prs is not None:
+            project_prs.show(prs, snapshot)
+        return
     if focus:
         print(f"Focus  {focus.id} / {focus.scope}")
         print(f"  {focus.roadmap}")
@@ -465,7 +470,7 @@ def historical_snapshot(root: Path, revision: str) -> tuple[str, Snapshot]:
             read_record(source, data.decode(), records, epics, issues)
         except (ValueError, yaml.YAMLError, RecursionError, OverflowError) as exc:
             raise ValueError(f"{name}: {exc}") from exc
-    if not epics:
+    if not epics and not issues:
         raise ValueError(f"no tracker records in {records} at that revision")
     if errors := validate_records(epics, issues):
         raise ValueError("\n".join(errors))
@@ -670,6 +675,10 @@ def changes(base: str, current: Checkout, before: Snapshot, after: Snapshot, *, 
             print(f"\n{heading}")
             for line in groups[heading]:
                 print(f"  {line}")
+    if not before.epics and not after.epics:
+        if after.issues:
+            print("\nInspect evidence with 'grant issue <id>'.")
+        return
     print(f"\nCompare findings with 'grant findings since {base[:10]}'.")
     print("Inspect evidence with 'grant show <task>'.")
     print(pr_check_hint("ready"))
@@ -893,9 +902,10 @@ def run(
             read_record(source, path.read_text(encoding="utf-8"), config.records, epics, issues)
         except (ValueError, OSError, yaml.YAMLError, RecursionError, OverflowError) as exc:
             errors.append(f"{source}: {exc}")
-    if not epics and not errors and command in ("check", "brief"):
+    if not epics and not issues and not errors and command in ("check", "brief"):
         print(
-            f"No project records in {config.records}. Add a tracked YAML epic or configure grant.toml.", file=sys.stderr
+            f"No project records in {config.records}. Add a tracked epic or issue, or configure grant.toml.",
+            file=sys.stderr,
         )
     pages = check_docs.documents(root, config.specs, include_untracked=command == "docs-show")
     problems, uncovered = validate(root, epics, issues, tracked, pages, config)
@@ -918,7 +928,7 @@ def run(
             return 1
     if command == "check":
         print(f"Epics: {len(epics)}. Tasks: {len(tasks)}. Issues: {len(issues)}. Errors: 0.")
-        if uncovered:
+        if epics and uncovered:
             print(f"Warning: {len(uncovered)} specs have no tracked tasks.", file=sys.stderr)
         for path, epic in epics.items():
             if not linked_from_roadmap(root, pages, epic, path, config.roadmap):

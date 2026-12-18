@@ -36,7 +36,8 @@ def show(snapshot: Snapshot, scope: str, *, detail: bool, include_resolved: bool
             project_json.emit("issue", issue=issue.model_dump())
             return
         print(f"{issue.id} [{issue.status} / {issue.kind}]  {issue.title}")
-        print(f"  Affects  {', '.join(issue.affects)}")
+        if issue.affects:
+            print(f"  Affects  {', '.join(issue.affects)}")
         for key, role in issue.tasks.items():
             print(f"  {role.replace('_', ' ').capitalize()}  {key}")
         print(f"  Observed  {issue.observation}")
@@ -70,7 +71,8 @@ def show(snapshot: Snapshot, scope: str, *, detail: bool, include_resolved: bool
         return
     for issue in issues:
         print(f"{issue.id} [{issue.status} / {issue.kind}]  {issue.title}")
-        print(f"  {', '.join(issue.affects)}  /  {issue.impact}")
+        prefix = f"{', '.join(issue.affects)}  /  " if issue.affects else ""
+        print(f"  {prefix}{issue.impact}")
         if scope in issue.tasks:
             print(f"  {issue.tasks[scope].replace('_', ' ').capitalize()}  {scope}")
     print("Inspect evidence with 'grant issue <id>'.")

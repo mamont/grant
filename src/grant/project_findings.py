@@ -2,7 +2,7 @@
 
 from textwrap import fill
 
-from grant import project_json
+from grant import project_issues, project_json
 from grant.project_records import Checkout, Epic, Snapshot, Task
 
 
@@ -22,13 +22,14 @@ def maturity(task: Task) -> str:
     return task.maturity.summary() if current(task) and task.maturity else "Unclassified"
 
 
-def show_result(task: Task, label: str = "  ") -> None:
+def show_result(snapshot: Snapshot, task: Task, label: str = "  ") -> None:
     print(f"{label}{task.id} [{task.lane}] {task.title}")
     print(f"    Result  {task.conclusion}")
     print(f"    Maturity  {maturity(task)}")
     print(f"    Basis   {task.basis or 'Unspecified'}")
     print(f"    Limits  {task.limits or 'Unspecified'}")
     print(f"    See     {source(task)}")
+    project_issues.warnings(snapshot.linked_issues(task.id))
 
 
 def record(snapshot: Snapshot, task: Task) -> dict[str, object]:
@@ -40,6 +41,7 @@ def record(snapshot: Snapshot, task: Task) -> dict[str, object]:
         "maturity": task.maturity.model_dump() if task.maturity else None,
         "source": source(task),
         "evidence": task.evidence,
+        "issues": [i.id for i in snapshot.linked_issues(task.id)],
     }
 
 
@@ -68,7 +70,10 @@ def show(snapshot: Snapshot, scope: str, *, as_json: bool) -> None:
         return
     if selected:
         if current(selected):
-            show_result(selected)
+            show_result(snapshot, selected)
+            for issue in snapshot.linked_issues(key, all_roles=True):
+                if issue.tasks.get(key) == "observed_in":
+                    print(f"    Documents  {issue.id}")
         else:
             print(f"{key} [{snapshot.state(key)}]  {unavailable(selected)}")
         return
@@ -79,9 +84,10 @@ def show(snapshot: Snapshot, scope: str, *, as_json: bool) -> None:
             print("  No current conclusions recorded.")
         for task in results:
             if scope:
-                show_result(task)
+                show_result(snapshot, task)
             else:
                 print(f"  {task.id} [{task.lane}]  {task.conclusion}  [{maturity(task)}]")
+                project_issues.warnings(snapshot.linked_issues(task.id))
         count += len(results)
     print(f"Current conclusions  {count}. Use 'grant findings <task>' for context and sources.")
 
@@ -127,8 +133,8 @@ def compare_tasks(snapshot: Snapshot, left: str, right: str, *, as_json: bool) -
         return
     epics = dict.fromkeys((snapshot.owners[left].id, snapshot.owners[right].id))
     print(f"Research comparison  {' / '.join(epics)}")
-    show_result(a, "A  ")
-    show_result(b, "B  ")
+    show_result(snapshot, a, "A  ")
+    show_result(snapshot, b, "B  ")
     if data_a or data_b:
         print("Data links")
         for label, links in (("Shared", shared), ("A only", only_a), ("B only", only_b)):
@@ -150,6 +156,7 @@ def compare_revisions(start: str, before: Snapshot, end: str | Checkout, after: 
         ("conclusion", "maturity", "basis", "limits", "title", "evidence", "source"), 0
     )
     changes: list[dict[str, object]] = []
+    issue_notices: list[dict[str, str]] = []
     details: list[str] = []
     for key in sorted(before.tasks.keys() | after.tasks.keys()):
         old, new = before.tasks.get(key), after.tasks.get(key)
@@ -182,6 +189,7 @@ def compare_revisions(start: str, before: Snapshot, end: str | Checkout, after: 
             later = {(role, path) for role, links in new.evidence.items() for path in links}
             source_changed = source(old) != source(new)
             if not fields and previous == later and not source_changed:
+                issue_notices.extend(project_issues.new_warnings(before, after, key))
                 continue
             kind = "updated"
             for name, _, _ in fields:
@@ -215,6 +223,8 @@ def compare_revisions(start: str, before: Snapshot, end: str | Checkout, after: 
                 details.append(f"  Basis   {new.basis}")
                 details.append(f"  Limits  {new.limits}")
             details.append(f"  See     {source(new)}")
+            for issue in after.linked_issues(key):
+                details.append(f"  Issue  {issue.id} [{issue.status}]  {issue.impact}")
     if as_json:
         project_json.emit(
             "findings",
@@ -224,9 +234,16 @@ def compare_revisions(start: str, before: Snapshot, end: str | Checkout, after: 
             checkout=end.model_dump() if isinstance(end, Checkout) else None,
             summary={**kinds, "fields": counts},
             changes=changes,
+            issue_notices=issue_notices,
         )
         return
     print(f"Findings  {start[:10]} → {end[:10] if isinstance(end, str) else end}")
+    if issue_notices:
+        print("New warnings on unchanged findings")
+        for notice in issue_notices:
+            print(
+                f"  {notice['task']}  /  {notice['issue']} [{notice['kind']} / {notice['status']}]  {notice['impact']}"
+            )
     if not details:
         print("No changes to recorded findings.")
         return

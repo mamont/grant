@@ -788,10 +788,15 @@ def test_duplicate_yaml_fields_and_parse_failure(repo: Path, capsys: pytest.Capt
     assert "a.yaml: duplicate key" in err and "b.yaml:" in err
 
 
-def test_documented_tooling_task(repo: Path, capsys: pytest.CaptureFixture[str]):
+def documented_yaml(section: str) -> str:
     root = Path(__file__).resolve().parents[1]
-    spec = (root / "docs/records.md").read_text(encoding="utf-8")
-    example = spec.split("```yaml\n")[1].split("```")[0]
+    guide = (root / "docs/records.md").read_text(encoding="utf-8")
+    body = guide.split(f"\n## {section}\n", 1)[1].split("\n## ", 1)[0]
+    return body.split("```yaml\n", 1)[1].split("```", 1)[0]
+
+
+def test_documented_tooling_task(repo: Path, capsys: pytest.CaptureFixture[str]):
+    example = documented_yaml("Evidence")
     write(
         repo,
         "docs/project/tools.yaml",
@@ -2030,3 +2035,240 @@ def test_explicit_checkout_from_outside(
     monkeypatch.setattr(sys, "argv", ["grant", "help"])
     assert project.main() == 0
     assert "grant" in capsys.readouterr().out
+
+
+def issue(repo: Path, **fields: object) -> Path:
+    record = {
+        "id": "hyphenated-queries",
+        "title": "Search treats hyphenated terms as a single word",
+        "kind": "design",
+        "status": "open",
+        "affects": ["search"],
+        "observation": "The query sign-in misses a page titled Sign in.",
+        "impact": "A spelling change can hide the right guide.",
+        "evidence": ["results.md#findings"],
+        **fields,
+    }
+    path = "docs/project/issues/hyphenated-queries.yaml"
+    write(repo, path, yaml.safe_dump(record, sort_keys=False))
+    subprocess.run(["git", "add", path], cwd=repo, check=True)
+    return repo / path
+
+
+def test_issue_roles_separate_discovery_from_warnings(repo: Path, capsys: pytest.CaptureFixture[str]):
+    result = task(
+        "index-pages",
+        "research",
+        status="done",
+        evidence={"findings": ["results.md"]},
+        conclusion="All exact titles matched.",
+    )
+    epic(
+        repo,
+        "search",
+        result,
+        dict(result, id="review-queries", conclusion="Found a missed title."),
+        dict(result, id="expand-terms", conclusion="Both spellings match."),
+        state="completed",
+    )
+    epic(
+        repo,
+        "help",
+        task("publish", "tooling", depends=("index-pages",)),
+        focus=True,
+        questions=(
+            {"id": "coverage", "prompt": "Can users find a guide?", "tasks": {"index-pages": "context"}},
+            {
+                "id": "alternatives",
+                "prompt": "What helped?",
+                "tasks": {"review-queries": "context", "expand-terms": "context"},
+            },
+        ),
+    )
+    roles = {"index-pages": "limits", "review-queries": "observed_in", "expand-terms": "mitigated_by"}
+    issue(repo, status="mitigated", mitigation="Index both spellings.", tasks=roles)
+    detail = json_record(json_view(repo, capsys, "issue", "hyphenated-queries")["issue"])
+    assert detail["tasks"] == roles and detail["mitigation"] == "Index both spellings."
+    for scope in ("search", "help", "coverage", *roles):
+        assert json_view(repo, capsys, "issues", scope)["issues"] == [detail]
+    brief = json_view(repo, capsys, "brief")
+    assert brief["issues"] == [detail] and brief["focus_blockers"] == []
+    assert [t["id"] for t in json_rows(brief["ready"])] == ["publish"]
+    for key in roles:
+        assert run(repo, "show", key) == 0
+        assert ("Issue  hyphenated-queries" in capsys.readouterr().out) == (key == "index-pages")
+        [finding] = json_rows(json_view(repo, capsys, "findings", key)["findings"])
+        assert finding["issues"] == (["hyphenated-queries"] if key == "index-pages" else [])
+    for scope in ("coverage", "alternatives"):
+        [question] = json_rows(json_view(repo, capsys, "question", scope)["questions"])
+        assert question["issues"] == (["hyphenated-queries"] if scope == "coverage" else [])
+    for args in (("brief",), ("question", "coverage"), ("findings", "diff", "index-pages", "expand-terms")):
+        assert run(repo, *args) == 0
+        assert capsys.readouterr().out.count("Issue  hyphenated-queries [mitigated]") == 1
+    assert run(repo, "findings", "review-queries") == 0
+    out = capsys.readouterr().out
+    assert "Documents  hyphenated-queries" in out and "Issue  hyphenated-queries" not in out
+    assert run(repo, "issue", "hyphenated-queries") == 0
+    out = capsys.readouterr().out
+    assert "Mitigated by  expand-terms" in out and "results.md#findings" in out
+
+
+def test_issue_without_tasks_and_invalid_scopes(repo: Path, capsys: pytest.CaptureFixture[str]):
+    epic(repo, "search", questions=({"id": "coverage", "prompt": "Which spellings match?"},))
+    issue(repo, affects=["coverage"], status="accepted", rationale="The index only supports exact titles.")
+    [row] = json_rows(json_view(repo, capsys, "issues", "search")["issues"])
+    assert row["tasks"] == {} and row["status"] == "accepted"
+    assert run(repo, "question", "coverage") == 0
+    assert "hyphenated-queries [accepted]" in capsys.readouterr().out
+    for command in ("issues", "issue"):
+        assert run(repo, command, "missing", as_json=True) == 1
+        error = capsys.readouterr()
+        assert "unknown" in error.err and not error.out
+
+
+def test_new_warnings_on_unchanged_findings(repo: Path, capsys: pytest.CaptureFixture[str]):
+    result = task(
+        "index-pages",
+        "research",
+        status="done",
+        evidence={"findings": ["results.md"]},
+        conclusion="Matched five titles.",
+    )
+    epic(repo, "search", result, dict(result, id="review-queries"), focus=True)
+    commit_tracker(repo)
+    roles = {"index-pages": "limits", "review-queries": "observed_in"}
+    issue(repo, tasks=roles)
+    commit_tracker(repo)
+    data = json_view(repo, capsys, "findings", "since", "HEAD~1", "HEAD")
+    assert data["changes"] == [] and json_record(data["summary"])["updated"] == 0
+    [notice] = json_rows(data["issue_notices"])
+    assert notice["task"] == "index-pages" and notice["issue"] == "hyphenated-queries" and notice["kind"] == "added"
+    assert json_view(repo, capsys, "findings", "since", "HEAD")["issue_notices"] == []
+    issue(repo, tasks={"review-queries": "limits"})
+    [linked] = json_rows(json_view(repo, capsys, "findings", "since", "HEAD")["issue_notices"])
+    assert linked["kind"] == "linked" and linked["task"] == "review-queries"
+    issue(repo, tasks=roles, status="resolved", resolution="Split terms.", verification=["tests/test_retrieve.py"])
+    assert json_view(repo, capsys, "findings", "since", "HEAD")["issue_notices"] == []
+    assert json_view(repo, capsys, "brief")["issues"] == []
+    commit_tracker(repo)
+    issue(repo, tasks=roles)
+    assert run(repo, "findings", "since", "HEAD") == 0
+    out = capsys.readouterr().out
+    assert "index-pages  /  hyphenated-queries [reopened / open]" in out and "review-queries" not in out
+    assert "No changes to recorded findings." in out
+    epic(repo, "search", dict(result, conclusion="Revised."), dict(result, id="review-queries"))
+    revised = json_view(repo, capsys, "findings", "since", "HEAD")
+    assert revised["issue_notices"] == []
+    [change] = json_rows(revised["changes"])
+    assert json_record(change["after"])["issues"] == ["hyphenated-queries"]
+
+
+def test_issue_history_follows_layout_and_id(repo: Path, capsys: pytest.CaptureFixture[str]):
+    epic(repo, "search")
+    commit_tracker(repo)
+    issue(repo)
+    [added] = json_rows(json_view(repo, capsys, "changes", "HEAD")["issues"])
+    assert added["before"] is None and json_record(added["after"])["status"] == "open"
+    commit_tracker(repo)
+    write(repo, "grant.toml", 'records = "work/items"\n')
+    (repo / "work").mkdir()
+    (repo / "docs/project").rename(repo / "work/items")
+    path = repo / "work/items/issues/renamed.yml"
+    path.with_name("hyphenated-queries.yaml").rename(path)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    assert json_view(repo, capsys, "changes", "HEAD")["issues"] == []
+    commit_tracker(repo)
+    original = path.read_text()
+    path.write_text(
+        original.replace("status: open", "status: resolved\nresolution: Split terms.\nverification: [results.md]")
+    )
+    [resolved] = json_rows(json_view(repo, capsys, "changes", "HEAD")["issues"])
+    assert json_record(resolved["before"])["status"] == "open"
+    assert json_record(resolved["after"])["verification"] == ["results.md"]
+    assert json_view(repo, capsys, "issues")["issues"] == []
+    assert json_view(repo, capsys, "issue", "hyphenated-queries")["issue"] == resolved["after"]
+    subprocess.run(["git", "add", path], cwd=repo, check=True)
+    commit_tracker(repo)
+    path.write_text(original)
+    assert run(repo, "changes", "HEAD") == 0
+    assert "reopened resolved → open" in capsys.readouterr().out
+    path.unlink()
+    [removed] = json_rows(json_view(repo, capsys, "changes", "HEAD")["issues"])
+    assert removed["after"] is None
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"id": "search"}, "duplicate id"),
+        ({"status": "done"}, "status"),
+        ({"kind": "unknown"}, "kind"),
+        ({"impact": " "}, "impact"),
+        ({"affects": []}, "affects"),
+        ({"affects": ["search", "search"]}, "repeated id"),
+        ({"affects": ["review"]}, "unknown epic or question"),
+        ({"tasks": {"search": "limits"}}, "unknown task search"),
+        ({"tasks": {"review": "related"}}, "tasks.review"),
+        ({"evidence": []}, "evidence"),
+        ({"evidence": ["results.md#absent"]}, "absent"),
+        ({"status": "mitigated"}, "mitigation"),
+        ({"status": "accepted"}, "rationale"),
+        ({"status": "resolved", "resolution": "Fixed."}, "verification"),
+        ({"status": "resolved", "resolution": "Fixed.", "verification": ["missing.py"]}, "missing.py"),
+        ({"resolution": "Old fix."}, "only applies to resolved"),
+    ],
+)
+def test_invalid_issue_prevents_partial_results(
+    repo: Path, capsys: pytest.CaptureFixture[str], fields: dict[str, object], message: str
+):
+    epic(repo, "search", task("review", "research"))
+    path = issue(repo, **fields)
+    assert run(repo, "brief", as_json=True) == 1
+    error = capsys.readouterr()
+    assert not error.out and path.name in error.err and message in error.err
+
+
+def test_untracked_issue_and_symlinked_directory(repo: Path, capsys: pytest.CaptureFixture[str]):
+    epic(repo, "search")
+    write(repo, "docs/project/issues/local.yml", "id: local")
+    assert run(repo, "check") == 1
+    assert "local.yml: issue is not tracked" in capsys.readouterr().err
+    folder = repo / "docs/project/issues"
+    folder.rename(repo / "scratch")
+    folder.symlink_to(repo / "scratch", target_is_directory=True)
+    assert run(repo, "check") == 1
+    assert "issues must not be a symlink" in capsys.readouterr().err
+
+
+def test_issues_cli(repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch):
+    epic(repo, "search")
+    epic(repo, "all")
+    issue(repo, status="resolved", resolution="Split terms.", verification=["tests/test_retrieve.py"])
+    monkeypatch.chdir(repo.parent)
+    for args in (("all",), ("all", "search"), ("--all",), ("search", "--all"), ("all", "id:all")):
+        monkeypatch.setattr(sys, "argv", ["grant", "-C", str(repo / "docs"), "issues", *args, "--json"])
+        assert project.main() == 0
+        data = json.loads(capsys.readouterr().out)
+        assert data["include_resolved"] and bool(data["issues"]) == ("id:all" not in args)
+    for args in (("issue", "hyphenated-queries", "--js"), ("issues", "--al"), ("issues", "search", "all")):
+        monkeypatch.setattr(sys, "argv", ["grant", "-C", str(repo), *args])
+        with pytest.raises(SystemExit) as exc:
+            project.main()
+        assert exc.value.code == 2
+
+
+def test_documented_issue(repo: Path, capsys: pytest.CaptureFixture[str]):
+    epic(
+        repo,
+        "search",
+        task("index-pages", "tooling"),
+        task("review-queries", "research"),
+        task("expand-terms", "tooling"),
+    )
+    write(repo, "docs/search-report.md", "# Examples\n")
+    write(repo, "docs/project/issues/hyphenated-queries.yaml", documented_yaml("Known issues"))
+    subprocess.run(["git", "add", "docs"], cwd=repo, check=True)
+    assert run(repo, "issues", "review-queries") == 0
+    assert "Observed in  review-queries" in capsys.readouterr().out
+    assert run(repo, "show", "index-pages") == 0
+    assert "Issue  hyphenated-queries [mitigated]" in capsys.readouterr().out

@@ -928,7 +928,7 @@ def run(
             return 1
     if command == "check":
         print(f"Epics: {len(epics)}. Tasks: {len(tasks)}. Issues: {len(issues)}. Errors: 0.")
-        if uncovered:
+        if epics and uncovered:
             print(f"Warning: {len(uncovered)} specs have no tracked tasks.", file=sys.stderr)
         for path, epic in epics.items():
             if not linked_from_roadmap(root, pages, epic, path, config.roadmap):

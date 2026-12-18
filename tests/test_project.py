@@ -2337,6 +2337,7 @@ def test_documented_standalone_issue_without_roadmap(repo: Path, capsys: pytest.
     assert run(repo, "check") == 0
     check = capsys.readouterr()
     assert "Epics: 0. Tasks: 0. Issues: 1." in check.out and "No project records" not in check.err
+    assert "specs have no tracked tasks" not in check.err
     assert run(repo, "issues") == 0
     listing = capsys.readouterr().out
     assert "hyphenated-queries" in listing and "Readers can miss" in listing and "  /  " not in listing

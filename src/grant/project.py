@@ -5,12 +5,12 @@ import json
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Hashable, Iterator
+from collections.abc import Iterator
 from graphlib import CycleError, TopologicalSorter
 from itertools import groupby
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import cast, override
+from typing import cast
 from urllib.parse import urlsplit
 
 import yaml
@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from grant import (
     check_docs,
+    docs,
     project_decisions,
     project_findings,
     project_health,
@@ -28,18 +29,7 @@ from grant import (
 )
 from grant.config import Layout, layout
 from grant.project_records import LANES, Checkout, Epic, Issue, Snapshot, Task
-
-
-class UniqueLoader(yaml.SafeLoader):
-    """Reject duplicate YAML fields before the last value can hide earlier work."""
-
-    @override
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Hashable, object]:
-        mapping = super().construct_mapping(node, deep=deep)
-        pairs = cast(list[tuple[yaml.Node, yaml.Node]], node.value)
-        if len(mapping) != len(pairs):
-            raise yaml.YAMLError(f"duplicate key in mapping at {node.start_mark}")
-        return mapping
+from grant.yaml_loader import UniqueLoader
 
 
 def parse_epic(text: str) -> Epic:
@@ -863,13 +853,21 @@ def run(
     epics: dict[Path, Epic] = {}
     issues: dict[Path, Issue] = {}
     errors: list[str] = []
-    files = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
-    tracked = {Path(name) for name in files.decode().split("\0") if name}
     try:
         config = layout(root)
     except (OSError, ValueError) as exc:
         print(f"Invalid grant.toml: {exc}", file=sys.stderr)
         return 1
+    if command == "docs-changes":
+        return docs.changes(root, value, as_json)
+    if command in ("docs-check", "docs-list", "docs-proposals"):
+        pages = check_docs.documents(root, include_untracked=True)
+        if command == "docs-check":
+            return check_docs.check(root, pages, config.specs)
+        specs = check_docs.design_specs(pages, config.specs)
+        return docs.browse(pages, specs, config.specs, command[5:], value, as_json)
+    files = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+    tracked = {Path(name) for name in files.decode().split("\0") if name}
     folder = root / config.records
     if not folder.resolve().is_relative_to(root):
         print(f"Records must be inside the checkout: {config.records}", file=sys.stderr)
@@ -896,7 +894,7 @@ def run(
         print(
             f"No project records in {config.records}. Add a tracked YAML epic or configure grant.toml.", file=sys.stderr
         )
-    pages = check_docs.documents(root)
+    pages = check_docs.documents(root, include_untracked=command == "docs-show")
     problems, uncovered = validate(root, epics, issues, tracked, pages, config)
     errors.extend(problems)
     if errors:
@@ -905,6 +903,9 @@ def run(
         return 1
 
     snapshot = Snapshot(list(epics.values()), {i.id: i for i in issues.values()})
+    if command == "docs-show":
+        specs = check_docs.design_specs(pages, config.specs)
+        return docs.browse(pages, specs, config.specs, "show", value, as_json, snapshot)
     tasks = snapshot.tasks
     prs = None
     if github and command in ("brief", "ready"):
@@ -1070,6 +1071,7 @@ def main() -> int:
     parser.add_argument("-C", metavar="PATH", default=".", help="choose a repository or a directory in it")
     actions = parser.add_subparsers(dest="command", required=True)
     _ = actions.add_parser("help", help="list commands")
+    docs.arguments(actions.add_parser("docs", help="browse and check documentation"))
     _ = actions.add_parser("check", help="validate records, evidence and dependencies")
     output = argparse.ArgumentParser(add_help=False)
     _ = output.add_argument("--json", action="store_true", dest="as_json", help="Emit one versioned JSON object")
@@ -1142,6 +1144,8 @@ def main() -> int:
     except subprocess.CalledProcessError:
         parser.error(f"no Git working tree at {args.C}")
     root = Path(top.rstrip("\n"))
+    if command == "docs":
+        return run(root, "docs-" + cast(str, args.action), value, as_json=as_json)
     github = bool(getattr(args, "include_github", False))
     if command == "issues":
         filters = cast(list[str], args.filters)

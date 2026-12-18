@@ -35,6 +35,23 @@ The executable uses the current working tree from any subdirectory.
 `--include-github` and requires an authenticated `gh`. Local queries work
 offline. Only `grant gantt` writes a file, at `build/project-gantt.html`.
 
+## Browse documentation
+
+You can use [documentation commands](docs/documentation.md) in a Git
+checkout before adding any tracker records. Start with `grant docs check`
+to check local links, heading anchors, the design index and proposal
+destinations. Specs live in `docs/specs/` by default.
+
+```sh
+grant docs list
+grant docs proposals
+grant docs show search.md
+grant docs changes HEAD
+```
+
+When tasks cite a spec, the spec view also shows their evidence links,
+known limitations and decisions sourced from the page.
+
 ## Start a project
 
 Create `docs/research/roadmap.md` with a heading and a link.
@@ -84,6 +101,10 @@ specs = "docs/specs"
 
 | Command | Use |
 | --- | --- |
+| `grant docs check` | Validate documentation offline |
+| `grant docs list`, `grant docs proposals` | Find specs and proposed changes |
+| `grant docs show SPEC` | See proposals, citing tasks and decisions for a spec |
+| `grant docs changes REV` | List Markdown edits since a local revision |
 | `grant brief` | Read the main question, findings, blockers and next steps |
 | `grant summary` | See progress grouped in roadmap order |
 | `grant ready all --include-github` | Review available work and possible PR overlap |

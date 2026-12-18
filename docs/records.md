@@ -117,7 +117,7 @@ If a problem invalidates an evaluation, reopen the task as well.
 Use one `.yaml` or `.yml` file directly under the `issues/` subdirectory of
 the configured records directory. The default path for this example is
 `docs/project/issues/hyphenated-queries.yaml`. It assumes an epic named
-`search`, three tasks and a tracked report with an “Examples” heading.
+`search`, three tasks and a tracked report with “Examples” and “Tokenization” headings.
 
 ```yaml
 id: hyphenated-queries
@@ -130,7 +130,10 @@ tasks:
   review-queries: observed_in
   expand-terms: mitigated_by
 observation: Searching for "sign-in" misses the guide titled "Sign in".
+extent: Two of six hyphenated queries in the sample. Other punctuation is untested.
 impact: Readers can miss the right guide when punctuation differs.
+diagnosis: The query parser keeps hyphenated words together while the index splits them.
+diagnosis_evidence: [docs/search-report.md#tokenization]
 evidence: [docs/search-report.md#examples]
 mitigation: Try both spellings when a query contains a hyphen.
 ```
@@ -163,9 +166,20 @@ grant issues review-queries --json
 grant issues all search
 ```
 
-Use only the additional fields for the current status.
+Use optional `extent` to describe where and how often the problem occurs.
+Give the denominator and gaps in coverage when available. Omit it if unknown.
 
-| Status | Additional fields |
+Once you can explain the cause, add `diagnosis` and `diagnosis_evidence`
+together. Cite at least one tracked file or heading supporting the explanation.
+The same report can support both the observation and the diagnosis. In this
+example, the missed queries establish the symptom. Comparing the tokens
+explains why the queries failed.
+
+These fields apply in any status. Adding or removing a diagnosis leaves
+the status and warnings unchanged. Use each field below only for its
+listed status.
+
+| Status | Required additional fields |
 | --- | --- |
 | `open` | None |
 | `mitigated` | `mitigation` explaining the workaround and its limits |
@@ -182,6 +196,11 @@ compares records by ID, so a rename alone has no effect. If a new,
 reopened or newly linked issue limits an otherwise unchanged finding,
 `grant findings since REV` reports the warning separately from changes
 to results. For scripts, `--json` puts these warnings in `issue_notices`.
+Grant classifies each warning by finding. For example, suppose a workaround
+fails and the issue returns from `mitigated` to `open`. If it still
+limits `index-pages` and now also limits `review-queries`, Grant reports
+`reopened` for `index-pages` and `linked` for `review-queries`.
+
 Each finding and question lists applicable warning IDs in `issues`, while
 the issue commands return full records with task roles. All of these
 queries work offline.

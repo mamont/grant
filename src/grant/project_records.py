@@ -123,6 +123,9 @@ class Issue(Record):
     observation: str
     impact: str
     evidence: Links
+    extent: str | None = None
+    diagnosis: str | None = None
+    diagnosis_evidence: Links | None = None
     mitigation: str | None = None
     rationale: str | None = None
     resolution: str | None = None
@@ -135,6 +138,8 @@ class Issue(Record):
 
     def validation_errors(self) -> list[str]:
         errors: list[str] = []
+        if (self.diagnosis is None) != (self.diagnosis_evidence is None):
+            errors.append("provide diagnosis and diagnosis_evidence together")
         for name, status in (
             ("mitigation", "mitigated"),
             ("rationale", "accepted"),

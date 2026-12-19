@@ -7,7 +7,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterator
 from graphlib import CycleError, TopologicalSorter
-from itertools import groupby
+from itertools import chain, groupby
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import cast
@@ -429,8 +429,21 @@ def brief(root: Path, snapshot: Snapshot, prs: list[project_prs.PullRequest] | N
     print("Inspect criteria and evidence with 'grant show <task>'. List commands with 'grant help'.")
 
 
-def read_record(source: Path, text: str, records: Path, epics: dict[Path, Epic], issues: dict[Path, Issue]) -> None:
+def record_kind(source: Path, records: Path) -> str | None:
+    if not source.name.endswith((".yaml", ".yml")):
+        return None
     if source.parent == records:
+        return "epic"
+    issues = records / "issues"
+    if source.parent == issues:
+        return "issue"
+    if source.is_relative_to(issues):
+        raise ValueError(f"{source}: issue must be directly under {issues}/")
+    return None
+
+
+def read_record(source: Path, text: str, kind: str, epics: dict[Path, Epic], issues: dict[Path, Issue]) -> None:
+    if kind == "epic":
         epics[source] = parse_epic(text)
     else:
         raw = cast(object, yaml.load(text, Loader=UniqueLoader))
@@ -459,15 +472,15 @@ def historical_snapshot(root: Path, revision: str) -> tuple[str, Snapshot]:
             continue
         metadata, name = entry.split("\t", 1)
         source = Path(name)
-        if source.parent not in (records, records / "issues") or source.suffix not in (".yaml", ".yml"):
+        kind = record_kind(source, records)
+        if kind is None:
             continue
         mode, _, oid = metadata.split()
         if mode not in ("100644", "100755"):
-            kind = "epic" if source.parent == records else "issue"
             raise ValueError(f"{name}: {kind} must be a regular file")
         data = subprocess.check_output(["git", "cat-file", "blob", oid], cwd=root)
         try:
-            read_record(source, data.decode(), records, epics, issues)
+            read_record(source, data.decode(), kind, epics, issues)
         except (ValueError, yaml.YAMLError, RecursionError, OverflowError) as exc:
             raise ValueError(f"{name}: {exc}") from exc
     if not epics and not issues:
@@ -888,10 +901,17 @@ def run(
     if issue_dir.is_symlink():
         print(f"{config.records / 'issues'} must not be a symlink", file=sys.stderr)
         return 1
-    paths = (path for directory in (folder, issue_dir) for ext in ("*.yaml", "*.yml") for path in directory.glob(ext))
-    for path in sorted(paths):
+    for path in sorted(chain(folder.glob("*"), issue_dir.rglob("*"))):
+        if not path.is_symlink() and path.is_dir():
+            continue
         source = path.relative_to(root)
-        kind = "epic" if path.parent == folder else "issue"
+        try:
+            kind = record_kind(source, config.records)
+        except ValueError as exc:
+            errors.append(str(exc))
+            continue
+        if kind is None:
+            continue
         if source not in tracked:
             errors.append(f"{source}: {kind} is not tracked by Git. Stage it or move it out of {config.records}.")
             continue
@@ -899,7 +919,7 @@ def run(
             errors.append(f"{source}: {kind} must be a regular file")
             continue
         try:
-            read_record(source, path.read_text(encoding="utf-8"), config.records, epics, issues)
+            read_record(source, path.read_text(encoding="utf-8"), kind, epics, issues)
         except (ValueError, OSError, yaml.YAMLError, RecursionError, OverflowError) as exc:
             errors.append(f"{source}: {exc}")
     if not epics and not issues and not errors and command in ("check", "brief"):

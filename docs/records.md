@@ -121,7 +121,10 @@ a fix. Record the evidence while it is available. You can start with
 one issue and no roadmap, epics or tasks.
 
 Use one `.yaml` or `.yml` file directly under the `issues/` subdirectory of
-the configured records directory. Save this example as
+the configured records directory. Grant rejects YAML files in subfolders
+of `issues/` when reading the checkout or a past revision.
+
+Save this example as
 `docs/project/issues/hyphenated-queries.yaml`. It cites a test case under
 the “Examples” heading in `docs/search-report.md`.
 

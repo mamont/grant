@@ -902,6 +902,8 @@ def run(
         print(f"{config.records / 'issues'} must not be a symlink", file=sys.stderr)
         return 1
     for path in sorted(chain(folder.glob("*"), issue_dir.rglob("*"))):
+        if not path.is_symlink() and path.is_dir():
+            continue
         source = path.relative_to(root)
         try:
             kind = record_kind(source, config.records)

@@ -2337,10 +2337,20 @@ def test_nested_issue_in_historical_layout(repo: Path, capsys: pytest.CaptureFix
 def test_issue_helpers_and_unrelated_yaml_are_ignored(repo: Path, capsys: pytest.CaptureFixture[str]):
     issue(repo, affects=[])
     write(repo, "docs/project/issues/search/README.md", "# Search\n")
+    write(repo, "docs/project/issues/examples/template.yaml/README.md", "# Template\n")
     write(repo, "docs/project/examples/invalid.yaml", "not a record")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     commit_tracker(repo)
     assert json_view(repo, capsys, "changes", "HEAD")["issues"] == []
+
+
+def test_issue_symlink_to_directory_is_rejected(repo: Path, capsys: pytest.CaptureFixture[str]):
+    issue(repo, affects=[])
+    link = repo / "docs/project/issues/search.yml"
+    link.symlink_to("../../specs", target_is_directory=True)
+    subprocess.run(["git", "add", str(link)], cwd=repo, check=True)
+    assert run(repo, "check") == 1
+    assert "search.yml: issue must be a regular file" in capsys.readouterr().err
 
 
 def test_untracked_issue_and_symlinked_directory(repo: Path, capsys: pytest.CaptureFixture[str]):

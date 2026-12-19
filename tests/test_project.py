@@ -2300,6 +2300,49 @@ def test_invalid_issue_prevents_partial_results(
     assert not error.out and path.name in error.err and message in error.err
 
 
+@pytest.mark.parametrize("extension", ["yaml", "yml"])
+def test_nested_issue_prevents_partial_results(repo: Path, capsys: pytest.CaptureFixture[str], extension: str):
+    path = issue(repo, affects=[])
+    commit_tracker(repo)
+    nested = path.parent / "search" / f"queries.{extension}"
+    nested.parent.mkdir()
+    path.rename(nested)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    for args in (("check",), ("issues",), ("changes", "HEAD")):
+        assert run(repo, *args) == 1
+        error = capsys.readouterr()
+        assert not error.out
+        assert f"{nested.relative_to(repo)}: issue must be directly under docs/project/issues/" in error.err
+
+
+def test_nested_issue_in_historical_layout(repo: Path, capsys: pytest.CaptureFixture[str]):
+    write(repo, "grant.toml", 'records = "work/items"\n')
+    epic(repo, "search")
+    path = issue(repo)
+    nested = "work/items/issues/search/open/queries.yml"
+    write(repo, nested, path.read_text())
+    write(repo, "work/items/search.yaml", (repo / "docs/project/search.yaml").read_text())
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    commit_tracker(repo)
+    message = f"{nested}: issue must be directly under work/items/issues/"
+    assert run(repo, "check") == 1
+    assert message in capsys.readouterr().err
+    (repo / "grant.toml").unlink()
+    assert run(repo, "changes", "HEAD", as_json=True) == 1
+    error = capsys.readouterr()
+    assert not error.out
+    assert message in error.err
+
+
+def test_issue_helpers_and_unrelated_yaml_are_ignored(repo: Path, capsys: pytest.CaptureFixture[str]):
+    issue(repo, affects=[])
+    write(repo, "docs/project/issues/search/README.md", "# Search\n")
+    write(repo, "docs/project/examples/invalid.yaml", "not a record")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    commit_tracker(repo)
+    assert json_view(repo, capsys, "changes", "HEAD")["issues"] == []
+
+
 def test_untracked_issue_and_symlinked_directory(repo: Path, capsys: pytest.CaptureFixture[str]):
     epic(repo, "search")
     write(repo, "docs/project/issues/local.yml", "id: local")

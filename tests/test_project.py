@@ -875,7 +875,7 @@ def test_only_designs_in_specs_are_owning_specs(repo: Path, capsys: pytest.Captu
     for path in (design, design + "#student-model"):
         epic(repo, "model", task("student", "design", status="done", evidence={"spec": [path]}))
         assert run(repo, "check") == 0
-        assert "2 specs have no tracked tasks" in capsys.readouterr().err
+        assert "specs have no tracked tasks" not in capsys.readouterr().err
         assert run(repo, "status", design) == 0
         assert "student [done]" in capsys.readouterr().out
     for path in (ROADMAP, "docs/research/experiment-design.md"):
@@ -2007,7 +2007,7 @@ def test_custom_layout_and_history(repo: Path, capsys: pytest.CaptureFixture[str
     path.write_text(path.read_text().replace(ROADMAP, "index.md#work"))
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
     assert run(repo, "check") == 0
-    assert "1 specs have no tracked tasks" in capsys.readouterr().err
+    assert capsys.readouterr().err == ""
     assert run(repo, "changes", "HEAD") == 0
     commit_tracker(repo)
     assert run(repo, "changes", "HEAD") == 0
@@ -2336,8 +2336,8 @@ def test_documented_standalone_issue_without_roadmap(repo: Path, capsys: pytest.
     subprocess.run(["git", "add", "docs"], cwd=repo, check=True)
     assert run(repo, "check") == 0
     check = capsys.readouterr()
-    assert "Epics: 0. Tasks: 0. Issues: 1." in check.out and "No project records" not in check.err
-    assert "specs have no tracked tasks" not in check.err
+    assert "Epics: 0. Tasks: 0. Issues: 1." in check.out
+    assert check.err == ""
     assert run(repo, "issues") == 0
     listing = capsys.readouterr().out
     assert "hyphenated-queries" in listing and "Readers can miss" in listing and "  /  " not in listing

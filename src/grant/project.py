@@ -166,9 +166,10 @@ def validate(
     tracked: set[Path],
     pages: dict[Path, check_docs.Page],
     config: Layout,
-) -> list[str]:
+) -> tuple[list[str], set[Path]]:
     errors = validate_records(epics, issues)
     specs = check_docs.design_specs(pages, config.specs) & tracked
+    uncovered = specs.copy()
     for path, epic in epics.items():
         try:
             target = reference(root, pages, tracked, epic.roadmap)
@@ -190,6 +191,7 @@ def validate(
                         target = reference(root, pages, tracked, link)
                         if role == "spec" and target not in specs:
                             raise ValueError(f"expected an owning spec: {link}")
+                        uncovered.discard(target)
                     except (ValueError, OSError) as exc:
                         errors.append(f"{where}: evidence.{role}: {exc}")
 
@@ -204,7 +206,7 @@ def validate(
                     reference(root, pages, tracked, link)
                 except (ValueError, OSError) as exc:
                     errors.append(f"{path}: {issue.id}: {field}: {exc}")
-    return errors
+    return errors, uncovered
 
 
 def show_task(epic: Epic, task: Task, tasks: dict[str, Task], *, details: bool) -> None:
@@ -906,7 +908,8 @@ def run(
             file=sys.stderr,
         )
     pages = check_docs.documents(root, config.specs, include_untracked=command == "docs-show")
-    errors.extend(validate(root, epics, issues, tracked, pages, config))
+    problems, uncovered = validate(root, epics, issues, tracked, pages, config)
+    errors.extend(problems)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
@@ -925,6 +928,8 @@ def run(
             return 1
     if command == "check":
         print(f"Epics: {len(epics)}. Tasks: {len(tasks)}. Issues: {len(issues)}. Errors: 0.")
+        if uncovered:
+            print(f"Warning: {len(uncovered)} specs have no tracked tasks.", file=sys.stderr)
         for path, epic in epics.items():
             if not linked_from_roadmap(root, pages, epic, path, config.roadmap):
                 print(f"Warning: {epic.roadmap} has no link back to {path}.", file=sys.stderr)
